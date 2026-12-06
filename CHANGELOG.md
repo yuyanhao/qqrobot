@@ -1,5 +1,11 @@
 # 更新记录
 
+## v1.0.5 — 2026-12-06
+
+- 修复：`repair_json_escapes` 不再将 `\n` 后紧跟中文字符（如 `\n设`）误判为 LaTeX 命令；`render_rich` 补全纯 `^`/`_`/`=`/`[]` 裸公式处理，跳过 `http(s)://` URL，并正确忽略转义 `\$`。
+- 修复：解除无界内存队列误限导致的 `/取消` 后虚假 `QueueFull`；补全书库条目收集去重、`collecting` 删除保护及 `/收集 B0001 第N页`、`Q... 第N段`、`/引用`+额外 PDF 等边界命令行为；取消任务不再触发最终投递；补充搜索重解不再被 `verify_timeout` 预扣挤占预算。
+- 性能与架构：合并题型规划与 SymPy 规划为 `DeepSeek.plan_task`，无计算步骤时直接跳过符号计算子进程；`load_solver_instructions` 按 `domain` 按需加载教学规范并缓存；新增 `MAX_CONCURRENT_SOLVES`（1–4，默认 1）实现远端推理与本地重任务解耦；`QQMedia.upload_file_path` 将磁盘读取与哈希计算移出事件循环并对分片 `PUT` 瞬时故障重试；`disk_bytes` 统计移至后台线程并节流清理频率；规范 `install_raw_event_hook` 与共享 `BOOK_PAGE_SPEC_RE`。
+
 ## v1.0.4 — 2026-11-20
 
 - 删除 `/收藏`、`/复习`、`/错题本`（含 `/取消收藏`）以及收藏存储和复习 PDF 导出。

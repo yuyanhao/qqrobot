@@ -32,21 +32,29 @@ from task_store import TaskStore
 
 log = logging.getLogger("qq-math")
 RAW_EVENTS = OrderedDict()
-_original_message_init = BaseMessage.__init__
 
 
-def _message_init(self, api, event_id, data):
-    _original_message_init(self, api, event_id, data)
-    if data.get("id"):
-        RAW_EVENTS[data["id"]] = data
-        while len(RAW_EVENTS) > 300: RAW_EVENTS.popitem(last=False)
+def install_raw_event_hook():
+    """Patch botpy BaseMessage.__init__ once to retain recent raw event payloads."""
+    current = BaseMessage.__init__
+    if getattr(current, "_qqrobot_hooked", False):
+        return False
 
+    def _message_init(self, api, event_id, data):
+        current(self, api, event_id, data)
+        if isinstance(data, dict) and data.get("id"):
+            RAW_EVENTS[data["id"]] = data
+            while len(RAW_EVENTS) > 300:
+                RAW_EVENTS.popitem(last=False)
 
-BaseMessage.__init__ = _message_init
+    _message_init._qqrobot_hooked = True
+    BaseMessage.__init__ = _message_init
+    return True
 
 
 class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
     def __init__(self, intents, *, settings=None):
+        install_raw_event_hook()
         warnings = validate_environment()
         self.settings = settings or Settings()
         api_base_url = qq_api_base_url()
@@ -67,9 +75,9 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
                            vision_model=os.getenv("VISION_MODEL", "deepseek-flash"))
         self.media = QQMedia(os.environ["QQ_APPID"], os.environ["QQ_SECRET"], api_base_url,
                              active_delivery=self.settings.active_delivery)
-        self.solver = Solver(self.store, self.ai, self.settings)
-        self.queue = asyncio.Queue(maxsize=self.settings.max_queue)
+        self.queue = asyncio.Queue()
         self.resource_lock = asyncio.Lock()
+        self.solver = Solver(self.store, self.ai, self.settings, local_lock=self.resource_lock)
         self.collection_lock = asyncio.Lock()
         self.book_import_lock = asyncio.Lock()
         self.book_admin_openid = os.getenv("BOOK_ADMIN_OPENID", "").strip()
@@ -81,8 +89,10 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
                 log.warning("pending_book_upload_cleanup_failed")
         BookLibrary(self.store.root).cleanup_staged()
         self.worker_task = None
+        self.worker_tasks = []
         self.cleanup_task = None
         self.running_task = None
+        self.running_tasks = {}
         self.running_id = None
         self.cancel_requested = set()
         self.contexts = {}
@@ -91,8 +101,15 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
         self.allowed_users = {x.strip() for x in os.getenv("ALLOWED_USERS", "").split(",") if x.strip()}
 
     def _ensure_worker(self):
-        if self.worker_task is None or self.worker_task.done():
-            self.worker_task = asyncio.create_task(self._worker(), name="problem-worker")
+        desired = max(1, min(4, getattr(self.settings, "max_concurrent_solves", 1)))
+        workers = [task for task in getattr(self, "worker_tasks", []) if task is not None and not task.done()]
+        if not workers and getattr(self, "worker_task", None) is not None and not self.worker_task.done():
+            workers.append(self.worker_task)
+        while len(workers) < desired:
+            name = "problem-worker" if desired == 1 else f"problem-worker-{len(workers) + 1}"
+            workers.append(asyncio.create_task(self._worker(), name=name))
+        self.worker_tasks = workers
+        self.worker_task = workers[0]
 
     async def on_ready(self):
         self._ensure_worker()
@@ -166,10 +183,16 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
             self.cleanup_task.cancel()
             try: await self.cleanup_task
             except asyncio.CancelledError: pass
-        if self.worker_task:
-            self.worker_task.cancel()
-            try: await self.worker_task
-            except asyncio.CancelledError: pass
+        workers = list(getattr(self, "worker_tasks", []) or [])
+        if self.worker_task and self.worker_task not in workers:
+            workers.append(self.worker_task)
+        for worker in workers:
+            worker.cancel()
+        for worker in workers:
+            try:
+                await worker
+            except asyncio.CancelledError:
+                pass
         await self.media.close()
         await self.ai.close()
         self.store.close()
@@ -210,6 +233,7 @@ async def run():
 
 
 def main():
+    install_raw_event_hook()
     try:
         validate_environment()
     except ValueError as exc:

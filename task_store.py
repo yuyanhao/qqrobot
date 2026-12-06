@@ -133,17 +133,20 @@ class TaskStore:
         items = request.get("attachments") or []
         if not isinstance(items, (list, tuple)) or any(not isinstance(item, dict) for item in items):
             raise ValueError("附件材料格式无效")
-        attachments, hashes, urls = [], set(), set()
+        attachments, hashes, urls, books = [], set(), set(), set()
         for item in items:
-            digest, url = item.get("sha256"), item.get("url")
+            digest, url, book_id = item.get("sha256"), item.get("url"), item.get("book_id")
             selection = item.get("pdf_selection", "")
-            if not digest and not url:
+            if not digest and not url and not book_id:
                 raise ValueError("附件缺少标识，请重新发送图片")
-            if (digest and (digest, selection) in hashes) or (url and (url, selection) in urls):
+            if ((digest and (digest, selection) in hashes)
+                    or (url and (url, selection) in urls)
+                    or (book_id and (book_id, selection) in books)):
                 continue
             attachments.append(item)
             if digest: hashes.add((digest, selection))
             if url: urls.add((url, selection))
+            if book_id: books.add((book_id, selection))
         if len(attachments) > MAX_COLLECTION_ATTACHMENTS:
             raise ValueError("一道收集题最多 12 个附件，请按题目拆分")
         return {**request, "text": text, "quoted": quoted, "attachments": attachments}
@@ -273,9 +276,10 @@ class TaskStore:
                             error="服务重启：文字解答已保留，未重算。")
 
     def pending_book_ids(self, ttl_days):
-        slots = ",".join("?" for _ in ACTIVE)
+        protected = (*ACTIVE, "collecting")
+        slots = ",".join("?" for _ in protected)
         rows = self.db.execute(f"""SELECT request FROM tasks WHERE state IN ({slots})
-            OR (state='interrupted' AND created>=?)""", (*ACTIVE, time.time() - ttl_days * 86400))
+            OR (state='interrupted' AND created>=?)""", (*protected, time.time() - ttl_days * 86400))
         book_ids = set()
         for row in rows:
             request = json.loads(row["request"])

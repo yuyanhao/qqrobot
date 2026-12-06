@@ -171,3 +171,107 @@ def test_plots_are_embedded_without_generated_code(tmp_path):
     assert not result["plot_warnings"]
     assert (tmp_path / "plot-1.png").is_file() and (tmp_path / "plot-2.png").is_file()
     assert Path(result["pdf_path"]).stat().st_size > 1000
+
+
+def test_search_followup_uses_remaining_solve_budget_without_verify_hold(monkeypatch, tmp_path):
+    class Clock:
+        now = 0.0
+
+        @classmethod
+        def monotonic(cls):
+            return cls.now
+
+    solve_timeouts = []
+
+    class FakeAI:
+        async def plan_problem(self, problem, extra):
+            return {"accepted": True, "domain": "math", "needs_search": False, "search_query": ""}
+
+        async def solve(self, problem, extra, timeout, *args):
+            solve_timeouts.append(timeout)
+            if len(solve_timeouts) == 1:
+                Clock.now = 500.0
+                return dict(solution(), search_query="特殊常数")
+            return solution()
+
+    async def fake_search(key, query, **kwargs):
+        return [{"title": "资料", "url": "https://example.org/doc", "content": "参考正文"}]
+
+    async def fake_render(doc, directory, tid):
+        return {"total_pages": 1, "preview_paths": [], "plot_warnings": []}
+
+    monkeypatch.setattr("solver.deepseek_search", fake_search)
+    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
+    monkeypatch.setattr("solver.time", Clock)
+    config = SimpleNamespace(sympy=False, verify=True, search=True, search_key="fake",
+                             search_endpoint="https://api.deepseek.com/v1/tools/search",
+                             solve_timeout=600, verify_timeout=600, job_timeout=1000)
+    store = TaskStore(tmp_path)
+    try:
+        # Mock verify to ensure only the re-solve timeout behavior is isolated.
+        ai = FakeAI()
+        async def fake_verify(*args, **kwargs):
+            return {"ok": True, "errors": [], "corrected": None}
+        ai.verify = fake_verify
+        task, _ = store.create("u", "m", "c2c", "u", {"text": "求常数", "attachments": []})
+        asyncio.run(Solver(store, ai, config).run(task))
+        assert solve_timeouts == [600, 440]
+        assert store.get(task["task_id"])["state"] == "completed"
+    finally:
+        store.close()
+
+
+def test_solver_prefers_plan_task_skips_empty_sympy_and_guards_local_work(monkeypatch, tmp_path):
+    events = []
+    sympy_calls_executed = []
+
+    class RecordingLock:
+        async def __aenter__(self):
+            events.append("lock_enter")
+            return self
+
+        async def __aexit__(self, *args):
+            events.append("lock_exit")
+
+    class FakeAI:
+        def __init__(self, calls):
+            self.calls = calls
+            self.domains = []
+
+        async def plan_task(self, problem, extra="", *, include_sympy=True, timeout=45):
+            return {"accepted": True, "domain": "physics", "needs_search": False,
+                    "search_query": "", "sympy_calls": list(self.calls)}
+
+        async def solve(self, problem, extra, timeout, calculations, evidence, *, domain=None):
+            self.domains.append(domain)
+            return solution()
+
+    async def fake_execute(calls, workdir):
+        sympy_calls_executed.append((list(calls), list(events)))
+        return [{"ok": True, "op": "solve", "result": "2"}]
+
+    async def fake_render(doc, directory, tid):
+        events.append("render")
+        return {"total_pages": 1, "preview_paths": [], "plot_warnings": []}
+
+    monkeypatch.setattr("solver.sympy_tools.execute", fake_execute)
+    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
+    config = SimpleNamespace(sympy=True, verify=False, search=False, search_key="",
+                             search_endpoint="", solve_timeout=600, verify_timeout=600, job_timeout=1000)
+    store = TaskStore(tmp_path)
+    try:
+        ai_empty = FakeAI([])
+        t1, _ = store.create("u", "m1", "c2c", "u", {"text": "概念题", "attachments": []})
+        asyncio.run(Solver(store, ai_empty, config, local_lock=RecordingLock()).run(t1))
+        assert ai_empty.domains == ["physics"]
+        assert sympy_calls_executed == []
+        assert events == ["lock_enter", "render", "lock_exit"]
+
+        events.clear()
+        ai_calc = FakeAI([{"op": "solve", "args": {"equations": ["x-2"], "symbols": ["x"]}}])
+        t2, _ = store.create("u", "m2", "c2c", "u", {"text": "计算题", "attachments": []})
+        asyncio.run(Solver(store, ai_calc, config, local_lock=RecordingLock()).run(t2))
+        assert len(sympy_calls_executed) == 1
+        assert events == ["lock_enter", "lock_exit", "lock_enter", "render", "lock_exit"]
+    finally:
+        store.close()

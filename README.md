@@ -4,7 +4,7 @@
 ![Release](https://img.shields.io/github/v/release/yuyanhao/qqrobot)
 ![License](https://img.shields.io/github/license/yuyanhao/qqrobot)
 
-当前代码版本：**v1.0.4**。变更内容见 [CHANGELOG.md](CHANGELOG.md)。
+当前代码版本：**v1.0.5**。变更内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 `VERSION` 保存版本号；主分支更新此文件时，发布流程会创建对应 Git 标签和 GitHub Release。
 
@@ -126,6 +126,7 @@ docker compose logs --tail=100
 | `VERIFY_SOLUTION` / `SYMPY_ENABLED` | `true` / `true` | 模型复核与符号计算 |
 | `ACTIVE_DELIVERY` | `false` | 是否尝试主动发送，需要实际 QQ 权限 |
 | `MAX_QUEUE` / `MAX_USER_TASKS` | `5` / `2` | 全局与单会话单用户的未完成任务上限 |
+| `MAX_CONCURRENT_SOLVES` | `1` | 并行解题协程数（`1–4`）；设为 `>1` 时远端推理并发，本地 SymPy/XeLaTeX 仍串行执行 |
 | `MAX_DAILY_TASKS` | `50` | 单会话单用户最近 24 小时提交次数上限 |
 | `RESULT_TTL_DAYS` / `RESULT_MAX_MB` | `7` / `512` | 按提交时间计算的保留天数、缓存预算 |
 | `ALLOWED_GROUPS` / `ALLOWED_USERS` | 空 | 群与私聊白名单，填写平台 OpenID，用英文逗号分隔 |
@@ -168,21 +169,21 @@ python -m pytest -q
 
 ## 更新
 
-先等待当前任务完成，停止旧、新 systemd 服务并备份实际 `.env`、代码和数据目录。停止服务可确保 SQLite WAL 与附件一起保持一致。正式发布标签为 v1.0.4。
+先等待当前任务完成，停止旧、新 systemd 服务并备份实际 `.env`、代码和数据目录。停止服务可确保 SQLite WAL 与附件一起保持一致。正式发布标签为 v1.0.5。
 
 ```bash
 cd /opt/qq-math-bot
 sudo systemctl stop qqbot || true
 sudo systemctl stop qq-math-bot || true
 stamp=$(date +%Y%m%d-%H%M%S)
-sudo tar -czf "/root/qq-math-bot-before-v1.0.4-$stamp.tar.gz" -C /opt/qq-math-bot .env data
-sudo tar -czf "/root/qq-math-bot-code-before-v1.0.4-$stamp.tar.gz" -C /opt/qq-math-bot --exclude=data --exclude=.env .
+sudo tar -czf "/root/qq-math-bot-before-v1.0.5-$stamp.tar.gz" -C /opt/qq-math-bot .env data
+sudo tar -czf "/root/qq-math-bot-code-before-v1.0.5-$stamp.tar.gz" -C /opt/qq-math-bot --exclude=data --exclude=.env .
 cd /tmp
-curl -fL https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.4.tar.gz -o qqrobot-v1.0.4.tar.gz
-rm -rf qqrobot-v1.0.4
-mkdir -p qqrobot-v1.0.4
-tar -xzf qqrobot-v1.0.4.tar.gz --strip-components=1 -C qqrobot-v1.0.4
-cd qqrobot-v1.0.4
+curl -fL https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.5.tar.gz -o qqrobot-v1.0.5.tar.gz
+rm -rf qqrobot-v1.0.5
+mkdir -p qqrobot-v1.0.5
+tar -xzf qqrobot-v1.0.5.tar.gz --strip-components=1 -C qqrobot-v1.0.5
+cd qqrobot-v1.0.5
 sudo bash setup.sh
 sudo -u qqbot /opt/qq-math-bot/.venv/bin/python /opt/qq-math-bot/qq_panel.py --apply
 ```
@@ -193,20 +194,20 @@ Docker 更新在现有 Compose 项目目录执行；`.env` 由 Compose 的 `env_
 
 ```bash
 cd /path/to/qqrobot
-cp .env "/root/qqbot-env-before-v1.0.4-$(date +%Y%m%d-%H%M%S)"
+cp .env "/root/qqbot-env-before-v1.0.5-$(date +%Y%m%d-%H%M%S)"
 docker compose stop
 volume="$(docker volume ls -q --filter label=com.docker.compose.volume=qqbot-data | head -n 1)"
 test -n "$volume"
-backup="qqbot-data-before-v1.0.4-$(date +%Y%m%d-%H%M%S).tar.gz"
+backup="qqbot-data-before-v1.0.5-$(date +%Y%m%d-%H%M%S).tar.gz"
 docker run --rm -v "$volume:/data:ro" -v "$PWD:/backup" alpine:3.22 \
   tar -czf "/backup/$backup" -C /data .
 git fetch --tags
-git checkout v1.0.4
+git checkout v1.0.5
 docker compose up -d --build
 docker compose exec qqbot python qq_panel.py --apply
 ```
 
-不要执行 `docker compose down -v`，它会删除数据卷。发布页为 `https://github.com/yuyanhao/qqrobot/releases/tag/v1.0.4`，源码归档地址为 `https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.4.tar.gz`；使用 Git 仓库目录部署时，正式发布后可执行 `git checkout v1.0.4`。
+不要执行 `docker compose down -v`，它会删除数据卷。发布页为 `https://github.com/yuyanhao/qqrobot/releases/tag/v1.0.5`，源码归档地址为 `https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.5.tar.gz`；使用 Git 仓库目录部署时，正式发布后可执行 `git checkout v1.0.5`。
 
 `update_delivery.sh` 和 `update_pdf_input.sh` 已停用，避免旧代码覆盖当前版本的安全限制。`update_search.sh` 仅用于旧版搜索迁移；新部署请使用完整安装包和 `setup.sh`。`repair_pdf.sh` 只重排已保存的解答，不处理输入 PDF。
 

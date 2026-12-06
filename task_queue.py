@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 import logging
 import re
 import shutil
+import time
 
 from ai import AIError
 from input_cache import (InputCacheError, cache_attachments, discard_cached_attachments,
@@ -81,7 +82,7 @@ class TaskQueue:
             await self._text(context, "收集材料超过 2.4 万字符，请按题目拆分。")
             return
         try:
-            has_pdf = any(_is_pdf(item) for item in attachments)
+            has_pdf = any(_is_pdf(item) and not item.get("pdf_selection") for item in attachments)
             selection, remaining_text = split_pdf_selection(text) if has_pdf else ("", text)
             if has_pdf and not selection:
                 raise PDFError(f"PDF 请写明页码（每份最多 {MAX_INPUT_PAGES} 页），如“第3页”。")
@@ -89,8 +90,8 @@ class TaskQueue:
             await self._text(context, str(exc))
             return
         async with self.collection_lock:
-            self.store.cleanup(self.settings.result_ttl)
-            if self.store.disk_bytes() >= self.settings.disk_limit_mb * 1024**2:
+            used_bytes, limit_bytes = await self._maybe_cleanup()
+            if used_bytes >= limit_bytes:
                 await self._text(context, "材料缓存已达到容量预算，请稍后再提交。")
                 return
             request = {"text": remaining_text,
@@ -129,7 +130,7 @@ class TaskQueue:
         tid = task["task_id"]
         cached = []
         try:
-            if any(_is_pdf(item) for item in attachments):
+            if any(_is_pdf(item) and not item.get("pdf_selection") for item in attachments):
                 try:
                     if selection is None:
                         selection, text = split_pdf_selection(text)
@@ -137,7 +138,8 @@ class TaskQueue:
                     raise ValueError(str(exc)) from exc
                 if not selection:
                     raise ValueError(f"附带 PDF 时请明确指定页码；每份 PDF 每次最多读取 {MAX_INPUT_PAGES} 页。")
-                attachments = [{**item, "pdf_selection": selection} if _is_pdf(item) else item
+                attachments = [{**item, "pdf_selection": selection}
+                               if _is_pdf(item) and not item.get("pdf_selection") else item
                                for item in attachments]
             with self.store.retain_result(tid):
                 cached = await cache_attachments(self.store, task, attachments, max_total_mb=self.settings.disk_limit_mb)
@@ -151,8 +153,10 @@ class TaskQueue:
         except BaseException:
             discard_cached_attachments(self.store, task, cached)
             raise
-        kept = {item.get("cached_name") for item in updated["request"].get("attachments", [])}
-        discard_cached_attachments(self.store, task, [item for item in cached if item["cached_name"] not in kept])
+        kept = {item.get("cached_name") for item in updated["request"].get("attachments", []) if item.get("cached_name")}
+        discard_cached_attachments(
+            self.store, task,
+            [item for item in cached if item.get("cached_name") and item["cached_name"] not in kept])
         current = self.store.get(tid, context.owner)
         if attachments and current and current["error"].startswith("首批附件未保存"):
             self.store.update(tid, error="")
@@ -400,8 +404,8 @@ class TaskQueue:
         except (PDFError, ValueError) as exc:
             await self._text(context, str(exc))
             return
-        self.store.cleanup(self.settings.result_ttl)
-        if self.store.disk_bytes() >= self.settings.disk_limit_mb * 1024**2:
+        used_bytes, limit_bytes = await self._maybe_cleanup()
+        if used_bytes >= limit_bytes:
             await self._text(context, "存储已满，请联系管理员清理。")
             return
         try:
@@ -453,8 +457,12 @@ class TaskQueue:
                 if not hasattr(self, "cancel_requested"):
                     self.cancel_requested = set()
                 self.cancel_requested.add(item["task_id"])
-                if self.running_id == item["task_id"] and self.running_task:
-                    self.running_task.cancel()
+                running_tasks = getattr(self, "running_tasks", {})
+                running = running_tasks.get(item["task_id"])
+                if running is None and getattr(self, "running_id", None) == item["task_id"]:
+                    running = getattr(self, "running_task", None)
+                if running:
+                    running.cancel()
                 cancelled.append(item["task_id"])
         if not cancelled:
             await self._text(context, "没有运行中的任务。")
@@ -489,21 +497,44 @@ class TaskQueue:
         else:
             self.store.update(tid, state="failed", error=error)
 
+    async def _disk_bytes(self):
+        return await asyncio.to_thread(self.store.disk_bytes)
+
+    async def _maybe_cleanup(self):
+        limit = self.settings.disk_limit_mb * 1024**2
+        now = time.monotonic()
+        last = getattr(self, "_last_cleanup_at", None)
+        used = await self._disk_bytes()
+        if last is None or now - last >= 300 or used >= limit * 0.85:
+            self.store.cleanup(self.settings.result_ttl)
+            self._last_cleanup_at = time.monotonic()
+            used = await self._disk_bytes()
+        return used, limit
+
     async def _worker(self):
         while True:
             tid = await self.queue.get()
             try:
-                async with self.resource_lock:
+                concurrent = max(1, min(4, getattr(self.settings, "max_concurrent_solves", 1)))
+                job_lock = self.resource_lock if concurrent <= 1 else nullcontext()
+                running_tasks = getattr(self, "running_tasks", None)
+                if running_tasks is None:
+                    running_tasks = {}
+                    self.running_tasks = running_tasks
+                async with job_lock:
                     task = self.store.get(tid)
                     if not task or task["state"] != "queued":
                         continue
+                    running_task = asyncio.create_task(self.solver.run(task))
+                    running_tasks[tid] = running_task
                     self.running_id = tid
-                    self.running_task = asyncio.create_task(self.solver.run(task))
+                    self.running_task = running_task
                     if tid in getattr(self, "cancel_requested", set()):
                         # A /取消 arrived between the queue check and task creation.
-                        self.running_task.cancel()
+                        running_task.cancel()
+                    user_cancelled = False
                     try:
-                        await asyncio.wait_for(self.running_task, timeout=self.settings.job_timeout)
+                        await asyncio.wait_for(running_task, timeout=self.settings.job_timeout)
                     except asyncio.CancelledError:
                         cancel_requested = getattr(self, "cancel_requested", set())
                         row = self.store.get(tid)
@@ -522,9 +553,13 @@ class TaskQueue:
                         self._finish_failure(tid, f"处理失败 [{type(exc).__name__}]，题目已保存，可重试。")
                         log.warning("task_failed task=%s type=%s", tid, type(exc).__name__)
                     finally:
-                        self.running_task, self.running_id = None, None
-                context = self.contexts.get(tid)
+                        running_tasks.pop(tid, None)
+                        if getattr(self, "running_id", None) == tid:
+                            self.running_task, self.running_id = None, None
                 task = self.store.get(tid)
+                if user_cancelled or (task and task["state"] == "cancelled"):
+                    continue
+                context = self.contexts.get(tid)
                 if context and task and (context.passive_available() or self.settings.active_delivery):
                     try:
                         await self._deliver(task, context)

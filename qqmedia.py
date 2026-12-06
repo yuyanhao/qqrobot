@@ -15,6 +15,26 @@ from file_tools import PublicResolver, _check_public_url
 from settings import flag
 
 QQ_KEYBOARD_ROWS = 5
+_CHUNK_PUT_RETRIES = 2
+
+
+def _compute_upload_hashes(path: Path) -> tuple[str, str, str]:
+    md5, sha1 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False)
+    with path.open("rb") as file:
+        first = file.read(10002432)
+        prefix_md5 = hashlib.md5(first, usedforsecurity=False).hexdigest()
+        md5.update(first)
+        sha1.update(first)
+        while block := file.read(1024 * 1024):
+            md5.update(block)
+            sha1.update(block)
+    return md5.hexdigest(), sha1.hexdigest(), prefix_md5
+
+
+def _read_file_chunk(path: Path, offset: int, size: int) -> bytes:
+    with path.open("rb") as file:
+        file.seek(offset)
+        return file.read(size)
 
 
 def qq_api_base_url(value=None):
@@ -130,18 +150,14 @@ class QQMedia:
         path = Path(path)
         size = path.stat().st_size
         if size > 50 * 1024**2: raise QQMediaError("结果文件超过本程序 50MB 预算", "upload")
-        if size <= 4_000_000: return await self.upload_file(kind, target, path.read_bytes(), path.name)
-        md5, sha1 = hashlib.md5(usedforsecurity=False), hashlib.sha1(usedforsecurity=False)
-        with path.open("rb") as file:
-            first = file.read(10002432)
-            prefix_md5 = hashlib.md5(first, usedforsecurity=False).hexdigest()
-            md5.update(first); sha1.update(first)
-            while block := file.read(1024 * 1024):
-                md5.update(block); sha1.update(block)
+        if size <= 4_000_000:
+            data = await asyncio.to_thread(path.read_bytes)
+            return await self.upload_file(kind, target, data, path.name)
+        md5_hex, sha1_hex, prefix_md5 = await asyncio.to_thread(_compute_upload_hashes, path)
         base = self._path(kind, target)
         prepared = await self._request(base + "/upload_prepare", {
             "file_type": 4, "file_size": str(size), "file_name": path.name,
-            "md5": md5.hexdigest(), "sha1": sha1.hexdigest(), "md5_10m": prefix_md5})
+            "md5": md5_hex, "sha1": sha1_hex, "md5_10m": prefix_md5})
         upload_id, parts = prepared.get("upload_id"), prepared.get("parts")
         block_size = int(prepared.get("block_size", 0))
         if not upload_id or not isinstance(parts, list) or not 1 <= block_size <= 32 * 1024**2:
@@ -150,18 +166,31 @@ class QQMedia:
         if len(parts) != (size + block_size - 1) // block_size or [p["index"] for p in parts] != list(range(len(parts))):
             raise QQMediaError("QQ 分片列表不完整", "protocol")
         session = await self._get_session()
-        with path.open("rb") as file:
-            for part in parts:
-                block = file.read(block_size)
-                url = part["presigned_url"]
-                if urlparse(url).scheme != "https": raise QQMediaError("分片地址必须为 HTTPS", "protocol")
-                await _check_public_url(url)
-                async with session.put(url, data=block, allow_redirects=False) as response:
-                    if not 200 <= response.status < 300:
+        for part in parts:
+            offset = part["index"] * block_size
+            block = await asyncio.to_thread(_read_file_chunk, path, offset, block_size)
+            url = part["presigned_url"]
+            if urlparse(url).scheme != "https": raise QQMediaError("分片地址必须为 HTTPS", "protocol")
+            await _check_public_url(url)
+            for attempt in range(_CHUNK_PUT_RETRIES + 1):
+                try:
+                    async with session.put(url, data=block, allow_redirects=False) as response:
+                        if 200 <= response.status < 300:
+                            break
+                        if response.status >= 500 and attempt < _CHUNK_PUT_RETRIES:
+                            await asyncio.sleep(0.5 * (attempt + 1))
+                            continue
                         raise QQMediaError("分片上传失败，结果仍保存在本机", "upload", status=response.status)
-                await self._request(base + "/upload_part_finish", {
-                    "upload_id": upload_id, "part_index": part["index"], "block_size": str(len(block)),
-                    "md5": hashlib.md5(block, usedforsecurity=False).hexdigest()})
+                except QQMediaError:
+                    raise
+                except (aiohttp.ClientError, TimeoutError) as exc:
+                    if attempt < _CHUNK_PUT_RETRIES:
+                        await asyncio.sleep(0.5 * (attempt + 1))
+                        continue
+                    raise QQMediaError("分片上传网络中断，结果仍保存在本机", "network") from exc
+            await self._request(base + "/upload_part_finish", {
+                "upload_id": upload_id, "part_index": part["index"], "block_size": str(len(block)),
+                "md5": hashlib.md5(block, usedforsecurity=False).hexdigest()})
         return self._info(await self._request(base + "/files", {
             "file_type": 4, "file_name": path.name, "upload_id": upload_id, "srv_send_msg": False}))
 

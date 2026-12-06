@@ -10,7 +10,7 @@ from safe_math import Parser, run
 from task_store import TaskStore, QueueFull
 from task_bot import ReplyContext
 from plot_tools import expression
-from render import RenderError, sanitize_math
+from render import RenderError, render_rich, sanitize_math
 from pdf_tools import safe_page_scale
 from process_tools import worker_environment
 
@@ -158,3 +158,59 @@ def test_group_and_c2c_reply_windows(monkeypatch):
     assert ReplyContext("c2c", "u", "u", "old", 600).passive_available()
     assert ReplyContext("group", "g", "u", "new-query", 1000).passive_available()
     assert not ReplyContext("c2c", "u", "u", "m", 1000, seq=4).passive_available()
+
+
+def test_json_repair_preserves_chinese_after_newline():
+    raw = '{"text": "第一行\\n设 $x=1$，于是 \\frac{1}{2}"}'
+    repaired = repair_json_escapes(raw)
+    parsed = json.loads(repaired)
+    assert parsed["text"] == "第一行\n设 $x=1$，于是 \\frac{1}{2}"
+
+
+def test_render_rich_wraps_simple_bare_math_and_preserves_urls():
+    bare = render_rich("当 n=2 时，x^2+a_n 在 [0,1] 上成立")
+    assert r"\(n=2\)" in bare and r"\(x^2+a_n\)" in bare and r"\([0,1]\)" in bare
+    refs = render_rich("参考资料：\n[1] $\\alpha$ 性质\nhttps://example.com/search?a=1&b=2_3")
+    assert r"\(\alpha\)" in refs
+    assert "https://example.com/search?a=1\\&b=2\\_3" in refs
+    assert r"\(a=1&b=2_3\)" not in refs
+    escaped_dollar = render_rich(r"成本 \$100 且 $x=1$")
+    assert r"\(x=1\)" in escaped_dollar
+
+
+def test_plan_task_validates_and_prunes_sympy_calls():
+    async def check():
+        ai = object.__new__(DeepSeek)
+        responses = [
+            json.dumps({
+                "accepted": True,
+                "domain": "physics",
+                "needs_search": False,
+                "search_query": "",
+                "sympy_calls": [
+                    {"op": "solve", "args": {"equations": ["x - 2"], "symbols": ["x"]}},
+                    "invalid",
+                    {"op": "diff", "args": "not-a-dict"},
+                ],
+            }),
+            json.dumps({
+                "accepted": False,
+                "domain": "math",
+                "needs_search": True,
+                "search_query": "ignored",
+                "sympy_calls": [{"op": "solve", "args": {"equations": ["x"], "symbols": ["x"]}}],
+            }),
+        ]
+
+        async def fake_chat(*args, **kwargs):
+            return responses.pop(0)
+
+        ai._chat = fake_chat
+        accepted = await ai.plan_task("物理题")
+        assert accepted["domain"] == "physics"
+        assert accepted["sympy_calls"] == [{"op": "solve", "args": {"equations": ["x - 2"], "symbols": ["x"]}}]
+        rejected = await ai.plan_task("闲聊")
+        assert rejected == {"accepted": False, "domain": "math", "needs_search": False,
+                            "search_query": "", "sympy_calls": []}
+
+    asyncio.run(check())

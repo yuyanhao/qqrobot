@@ -44,6 +44,7 @@ _READ_SPEC_RE = re.compile(
     r"(?:只读|仅读|只看|仅看|读取|阅读)\s*(?P<spec>(?:第\s*)?[+-]?\d[\d\s.第页+\-–—~～至到、,和及/]*)")
 _LEADING_PAGE_RE = re.compile(
     r"(?:(?:只读|仅读|只看|仅看)\s*)?(?:第\s*)?[+\-＋－]?\d[\d\s.．第页+\-＋－–—~～至到、,，和及/]*页")
+BOOK_PAGE_SPEC_RE = re.compile(r"(?:第\s*)?[+\-]?\d[\d\s.第页+\-–—~～至到、,，和及/]*页", re.I)
 
 
 class PDFError(RuntimeError):

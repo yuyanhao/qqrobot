@@ -60,6 +60,7 @@ class Settings:
     active_delivery: bool = field(default_factory=lambda: flag("ACTIVE_DELIVERY", False))
     max_queue: int = field(default_factory=lambda: number("MAX_QUEUE", 5, 1, 20))
     max_user_tasks: int = field(default_factory=lambda: number("MAX_USER_TASKS", 2, 1, 5))
+    max_concurrent_solves: int = field(default_factory=lambda: number("MAX_CONCURRENT_SOLVES", 1, 1, 4))
     max_daily: int = field(default_factory=lambda: number("MAX_DAILY_TASKS", 50, 1, 500))
     result_ttl: int = field(default_factory=lambda: number("RESULT_TTL_DAYS", 7, 1, 30))
     disk_limit_mb: int = field(default_factory=lambda: number("RESULT_MAX_MB", 512, 64, 4096))
@@ -107,6 +108,8 @@ def validate_environment(*, require_credentials=True):
         warnings.append("TASK_TIMEOUT 较小：识题、搜索及排版还需要时间，阶段预算可能无法用完")
     if settings.max_user_tasks > settings.max_queue:
         warnings.append("MAX_USER_TASKS 大于 MAX_QUEUE，实际先受全局队列限制")
+    if settings.max_concurrent_solves > 1:
+        warnings.append(f"MAX_CONCURRENT_SOLVES={settings.max_concurrent_solves}：多题并行网络推理会增加模型并发额度与峰值内存消耗")
     if settings.active_delivery:
         warnings.append("ACTIVE_DELIVERY 已启用，需要 QQ 实际主动消息权限")
     if not os.getenv("ALLOWED_GROUPS", "").strip() and not os.getenv("ALLOWED_USERS", "").strip():

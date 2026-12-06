@@ -265,9 +265,28 @@ def _scan_bare_end(text: str, start: int) -> int:
     return i
 
 
+_URL_RE = re.compile(r"https?://[^\s\u4e00-\u9fff<>（）【】《》“”‘’，。；：！？、]+")
+
+
+def _find_unescaped_dollar(text: str, start: int) -> int:
+    pos = start
+    while True:
+        pos = text.find("$", pos)
+        if pos < 0:
+            return -1
+        slashes = 0
+        j = pos - 1
+        while j >= 0 and text[j] == "\\":
+            slashes += 1
+            j -= 1
+        if slashes % 2 == 0:
+            return pos
+        pos += 1
+
+
 def _wrap_bare_latex(text: str) -> str:
     """模型偶尔不写 $...$，直接把 \\frac、\\int 混在中文里；这里补上包裹。"""
-    if "\\" not in (text or ""):
+    if not text or not any(ch in text for ch in "\\^_=["):
         return text or ""
 
     out: list[str] = []
@@ -275,6 +294,15 @@ def _wrap_bare_latex(text: str) -> str:
     i = 0
     length = len(text)
     while i < length:
+        if text.startswith(("http://", "https://"), i):
+            url_match = _URL_RE.match(text, i)
+            if url_match:
+                end = url_match.end()
+                out.append(text[last:end])
+                last = end
+                i = end
+                continue
+
         end = -1
         if text.startswith("$$", i):
             pos = text.find("$$", i + 2)
@@ -288,8 +316,8 @@ def _wrap_bare_latex(text: str) -> str:
             pos = _find_paren_end(text, i)
             if pos >= 0:
                 end = pos + 2
-        elif text[i] == "$":
-            pos = text.find("$", i + 1)
+        elif text[i] == "$" and (i == 0 or _find_unescaped_dollar(text, i) == i):
+            pos = _find_unescaped_dollar(text, i + 1)
             if pos >= 0:
                 end = pos + 1
 
@@ -413,8 +441,8 @@ def render_rich(text: str, display_fallback: bool = False, *, notes=None) -> str
                 out.append(_math_payload(inner, False, notes))
                 i = end + 2
                 continue
-        if text[i] == "$":
-            end = text.find("$", i + 1)
+        if text[i] == "$" and _find_unescaped_dollar(text, i) == i:
+            end = _find_unescaped_dollar(text, i + 1)
             if end >= 0:
                 flush()
                 out.append(_math_payload(text[i + 1 : end], False, notes))

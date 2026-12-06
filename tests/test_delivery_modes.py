@@ -537,3 +537,23 @@ def test_legacy_missing_preview_waits_for_render_lock_and_offers_pdf(tmp_path, m
         finally:
             bot.store.close()
     asyncio.run(check())
+
+
+def test_bare_task_id_with_part_number_fetches_saved_text_without_followup(tmp_path):
+    async def check():
+        bot = make_bot(tmp_path)
+        try:
+            task = saved_answer(bot)
+            tid = task["task_id"]
+            result = task["result"]
+            Path(result["pdf_path"]).unlink()
+            Path(result["text_path"]).write_text(
+                "第一段开头\n" + "甲" * 1450 + "\n第二段结尾", encoding="utf-8")
+            await bot._handle(SimpleNamespace(id="part2", content=f"{tid} 第2段"), "c2c", "u", "u")
+            assert bot.queue.empty()
+            assert len(bot.store.list_recent("u")) == 1
+            assert "第二段结尾" in bot.media.sent[-1][1]
+        finally:
+            bot.store.close()
+
+    asyncio.run(check())

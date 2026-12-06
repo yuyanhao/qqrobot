@@ -87,3 +87,42 @@ def test_delivery_failure_keeps_result_for_later_query(tmp_path):
         assert "结果已保存" in sent[-1]
         store.close()
     asyncio.run(check())
+
+
+def test_chunk_put_retries_transient_5xx(tmp_path, monkeypatch):
+    async def check():
+        media = QQMedia("fake-id", "fake-secret")
+        statuses = [502, 200]
+        attempts = []
+
+        class Response:
+            def __init__(self, status):
+                self.status = status
+
+            async def __aenter__(self): return self
+            async def __aexit__(self, *args): pass
+
+        class Session:
+            def put(self, url, *, data, allow_redirects):
+                attempts.append((url, len(data)))
+                return Response(statuses.pop(0))
+
+        async def session(): return Session()
+        async def public(url): pass
+        async def no_sleep(*args): pass
+        async def request(path, payload):
+            if path.endswith("upload_prepare"):
+                return {"upload_id": "u1", "block_size": "5000000", "parts": [
+                    {"index": 0, "presigned_url": "https://example.com/part0"}]}
+            return {"file_info": "done"} if path.endswith("files") else {}
+
+        monkeypatch.setattr("qqmedia._check_public_url", public)
+        monkeypatch.setattr("qqmedia.asyncio.sleep", no_sleep)
+        media._get_session = session
+        media._request = request
+        pdf = tmp_path / "retry.pdf"
+        pdf.write_bytes(b"a" * 4_100_000)
+        assert await media.upload_file_path("group", "g", pdf) == "done"
+        assert len(attempts) == 2
+
+    asyncio.run(check())

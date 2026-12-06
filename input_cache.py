@@ -1,6 +1,7 @@
 """Keep collected attachments locally until the owner starts the problem."""
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import re
 from uuid import uuid4
@@ -61,12 +62,23 @@ async def cache_attachments(store, task, attachments, *, max_total_mb=512):
     if len(attachments) > 4:
         raise InputCacheError("每条消息最多 4 个附件，可分多条用 /补图 追加")
     previous = task["request"].get("attachments", [])
-    urls = {attachment_key(item, "url") for item in previous}
-    hashes = {attachment_key(item, "sha256") for item in previous}
+    urls = {attachment_key(item, "url") for item in previous if item.get("url")}
+    hashes = {attachment_key(item, "sha256") for item in previous if item.get("sha256")}
+    books = {attachment_key(item, "book_id") for item in previous if item.get("book_id")}
     added = []
-    used_bytes = store.disk_bytes()
+    used_bytes = await asyncio.to_thread(store.disk_bytes)
     try:
         for original in attachments:
+            selection = original.get("pdf_selection", "")
+            if original.get("book_id"):
+                book_key = (original["book_id"], selection)
+                if book_key in books:
+                    continue
+                if len(previous) + len(added) >= 12:
+                    raise InputCacheError("同一道收集题最多 12 个附件，请分题提交")
+                books.add(book_key)
+                added.append(original)
+                continue
             url = original.get("url", "")
             if url.startswith("//"):
                 url = "https:" + url
@@ -74,7 +86,6 @@ async def cache_attachments(store, task, attachments, *, max_total_mb=512):
                 url = "https://" + url
             if not url:
                 raise InputCacheError("图片没有可用下载地址，请重新发送原图")
-            selection = original.get("pdf_selection", "")
             if (url, selection) in urls:
                 continue
             urls.add((url, selection))

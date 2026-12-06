@@ -1,8 +1,9 @@
 """A bounded solve pipeline; messaging is deliberately outside the job deadline."""
 from __future__ import annotations
 import asyncio
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from datetime import datetime, timedelta, timezone
+import inspect
 import io
 import json
 import logging
@@ -113,8 +114,17 @@ def followup_solution_summary(solution):
 
 
 class Solver:
-    def __init__(self, store, ai, settings):
+    def __init__(self, store, ai, settings, *, local_lock=None):
         self.store, self.ai, self.settings = store, ai, settings
+        self.local_lock = local_lock
+
+    def _local(self):
+        return self.local_lock if self.local_lock is not None else nullcontext()
+
+    def _solve_kwargs(self, domain):
+        if domain and "domain" in inspect.signature(self.ai.solve).parameters:
+            return {"domain": domain}
+        return {}
 
     def save_draft(self, tid, directory, solution, problem, input_notes):
         draft = json.loads(json.dumps(solution, ensure_ascii=False))
@@ -335,7 +345,8 @@ class Solver:
             return
         feedback = response["feedback"]
         if checking and self.settings.sympy and response["checks"]:
-            calculations = await sympy_tools.execute(response["checks"], workdir=directory)
+            async with self._local():
+                calculations = await sympy_tools.execute(response["checks"], workdir=directory)
             calculations = [record for record in calculations if record["ok"]]
             if calculations:
                 try:
@@ -394,17 +405,26 @@ class Solver:
         # eat the whole job budget and lose an otherwise finished solution.
         reserved, job_budget = 60, int(getattr(self.settings, "job_timeout", 0) or 0)
         deadline = time.monotonic() + max(1, job_budget - reserved) if job_budget else 0.0
-        verify_hold = int(getattr(self.settings, "verify_timeout", 0) or 0) \
-            if getattr(self.settings, "verify", False) else 0
 
-        def budget(stage_limit, *, hold=0):
+        def budget(stage_limit):
             limit = int(stage_limit)
             if not deadline:
                 return limit
-            return max(1, min(limit, int(deadline - time.monotonic()) - hold))
+            return max(1, min(limit, int(deadline - time.monotonic())))
+        def mark(stage, started_at):
+            log.info("task_stage task=%s stage=%s elapsed_ms=%d",
+                     tid, stage, int((time.monotonic() - started_at) * 1000))
+
+        stage_start = time.monotonic()
         problem, extra, input_notes = await self.inputs(task, directory)
+        mark("reading", stage_start)
         self.store.update(tid, state="planning")
-        plan = await self.ai.plan_problem(problem, extra)
+        stage_start = time.monotonic()
+        if hasattr(self.ai, "plan_task"):
+            plan = await self.ai.plan_task(problem, extra, include_sympy=self.settings.sympy)
+        else:
+            plan = await self.ai.plan_problem(problem, extra)
+        mark("planning", stage_start)
         if not plan["accepted"]:
             self.store.update(tid, state="rejected", error="仅处理数学物理题、概念解释、证明检查及题目追问。")
             return
@@ -413,36 +433,58 @@ class Solver:
         if plan["needs_search"] and plan["search_query"]:
             self.store.update(tid, state="searching")
             searched = True
+            stage_start = time.monotonic()
             try:
                 evidence, sources = await self.search(plan["search_query"])
             except Exception:
                 evidence = "联网搜索失败；不能声称已获取来源。"
                 warnings.append("搜索未完成")
+            mark("searching", stage_start)
         calculations = ""
         if self.settings.sympy:
             self.store.update(tid, state="calculating")
+            stage_start = time.monotonic()
             try:
-                calls = await self.ai.plan_sympy(problem, extra)
-                calculations = sympy_tools.format_results(await sympy_tools.execute(calls, workdir=directory))
+                calls = plan["sympy_calls"] if "sympy_calls" in plan else await self.ai.plan_sympy(problem, extra)
+                if calls:
+                    async with self._local():
+                        calculations = sympy_tools.format_results(
+                            await sympy_tools.execute(calls, workdir=directory))
             except Exception:
                 warnings.append("符号计算未完成")
+            mark("calculating", stage_start)
         self.store.update(tid, state="solving")
         solve_budget = budget(self.settings.solve_timeout)
         if deadline and solve_budget < 60:
             raise InputError("本次时间预算不足，请稍后重试或按小问拆分。")
-        solution = await self.ai.solve(problem, extra, solve_budget, calculations, evidence)
+        solve_kwargs = self._solve_kwargs(plan.get("domain"))
+        stage_start = time.monotonic()
+        solution = await self.ai.solve(problem, extra, solve_budget, calculations, evidence, **solve_kwargs)
+        mark("solving", stage_start)
         self.save_draft(tid, directory, solution, problem, input_notes)
         if solution.get("search_query") and not searched and self.settings.search and self.settings.search_key:
-            self.store.update(tid, state="searching")
-            try:
-                evidence, sources = await self.search(solution["search_query"])
-            except Exception:
-                evidence = "联网搜索失败；不能声称已获取来源。"
-                warnings.append("搜索未完成")
-            self.store.update(tid, state="solving")
-            solution = await self.ai.solve(problem, extra, budget(self.settings.solve_timeout, hold=verify_hold),
-                                           calculations, evidence)
-            self.save_draft(tid, directory, solution, problem, input_notes)
+            re_solve_budget = budget(self.settings.solve_timeout)
+            if deadline and re_solve_budget < 60:
+                warnings.append("补充搜索时剩余时间不足，沿用当前解答")
+            else:
+                self.store.update(tid, state="searching")
+                stage_start = time.monotonic()
+                try:
+                    evidence, sources = await self.search(solution["search_query"])
+                except Exception:
+                    evidence = "联网搜索失败；不能声称已获取来源。"
+                    warnings.append("搜索未完成")
+                mark("searching", stage_start)
+                re_solve_budget = budget(self.settings.solve_timeout)
+                if deadline and re_solve_budget < 30:
+                    warnings.append("补充搜索后剩余时间不足，沿用当前解答")
+                else:
+                    self.store.update(tid, state="solving")
+                    stage_start = time.monotonic()
+                    solution = await self.ai.solve(problem, extra, re_solve_budget,
+                                                   calculations, evidence, **solve_kwargs)
+                    mark("solving", stage_start)
+                    self.save_draft(tid, directory, solution, problem, input_notes)
         solution["problem_latex"] = problem
         verification = "未进行复核"
         if self.settings.verify and solution["status"] != "needs_clarification":
@@ -451,6 +493,7 @@ class Solver:
             if deadline and available < 45:
                 verification = "未复核（总时间不足）"
             else:
+                stage_start = time.monotonic()
                 try:
                     checked = await self.ai.verify(problem, solution, available, extra=extra, evidence=evidence)
                     if checked["ok"]:
@@ -468,6 +511,7 @@ class Solver:
                 except AIError as exc:
                     verification = f"未完成（{exc.code}），以下为未通过复核的解答"
                     solution["status"] = "uncertain"
+                mark("verifying", stage_start)
         solution["check_latex"] += "\n\n" + verification
         if input_notes: solution["check_latex"] += "\n" + input_notes
         if sources:
@@ -480,12 +524,15 @@ class Solver:
         result = {"solution": solution, "answer_status": solution["status"], "verification": verification,
                   "text_path": str(text_path), "input_notes": input_notes, "sources": sources}
         self.store.update(tid, state="rendering", result=result)
+        stage_start = time.monotonic()
         try:
-            result.update(await render_artifacts_async(solution, directory, tid))
+            async with self._local():
+                result.update(await render_artifacts_async(solution, directory, tid))
             if result.get("plot_warnings"):
                 result["notes"] = "；".join(result["plot_warnings"])
         except (RenderError, TimeoutError) as exc:
             result["notes"] = "PDF 排版未完成，解答已保存。"
             log.warning("render_failed task=%s type=%s", tid, type(exc).__name__)
+        mark("rendering", stage_start)
         state = "needs_input" if solution["status"] == "needs_clarification" else "completed"
         self.store.update(tid, state=state, result=result)

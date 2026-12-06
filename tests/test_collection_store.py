@@ -182,3 +182,10 @@ def test_collection_progress_explains_attachment_count_and_next_commands(store):
 def test_create_rejects_unexpected_initial_states(store, state):
     with pytest.raises(ValueError, match="初始状态"):
         store.create("alice", "bad", "group", "g", {}, state=state)
+
+
+def test_pending_book_ids_protects_collecting_tasks(store):
+    book = {"book_id": "B0001", "name": "book.pdf", "pdf_selection": "第1页"}
+    task = draft(store, attachments=[book, book])
+    assert len(task["request"]["attachments"]) == 1
+    assert "B0001" in store.pending_book_ids(7)

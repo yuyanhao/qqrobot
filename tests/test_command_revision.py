@@ -591,3 +591,86 @@ def test_cancelled_job_waiting_for_resource_lock_does_not_start(tmp_path):
         asyncio.run(check())
     finally:
         instance.store.close()
+
+
+def test_book_reference_with_extra_pdf_keeps_both_book_and_pdf_attachment(tmp_path):
+    from book_library import BookLibrary
+
+    bot = make_bot(tmp_path)
+    library = BookLibrary(tmp_path)
+    source = tmp_path / "book.pdf"
+    with pdfium.PdfDocument.new() as pdf:
+        pdf.new_page(100, 100).close()
+        pdf.save(source)
+    with library.staged_pdf() as staged:
+        shutil.copyfile(source, staged)
+        library.add(staged, "数学分析")
+    extra_pdf = {"url": "https://example.com/extra.pdf", "content_type": "application/pdf", "name": "extra.pdf"}
+
+    async def check():
+        ctx = ReplyContext("c2c", "u", "u", "ref-extra", time.time())
+        await bot._dispatch_command(ctx, "/引用 B0001 第1页 结合附图第1页求解", "", [extra_pdf])
+        task = bot.store.get(bot.queue.get_nowait())
+        attachments = task["request"]["attachments"]
+        assert len(attachments) == 2
+        assert attachments[0]["book_id"] == "B0001"
+        assert attachments[0]["pdf_selection"] == "第1页"
+        assert attachments[1]["url"] == extra_pdf["url"]
+        assert attachments[1]["pdf_selection"] == "第1页"
+
+    try:
+        asyncio.run(check())
+    finally:
+        bot.store.close()
+
+
+def test_book_can_be_collected_and_protected_from_removal_until_started(tmp_path):
+    from book_library import BookLibrary
+
+    bot = make_bot(tmp_path)
+    bot.collection_lock = asyncio.Lock()
+    bot.book_import_lock = asyncio.Lock()
+    bot.book_admin_openid = "admin"
+    library = BookLibrary(tmp_path)
+    source = tmp_path / "book.pdf"
+    with pdfium.PdfDocument.new() as pdf:
+        pdf.new_page(100, 100).close()
+        pdf.save(source)
+    with library.staged_pdf() as staged:
+        shutil.copyfile(source, staged)
+        library.add(staged, "高等代数")
+
+    async def check():
+        user = ReplyContext("c2c", "u", "u", "collect-book", time.time())
+        await bot._dispatch_command(user, "/收集 B0001 第1页", "", [])
+        collecting = bot.store.collecting("u")
+        assert collecting is not None
+        assert collecting["request"]["attachments"][0]["book_id"] == "B0001"
+        saved_pdf = library.path("B0001")
+        admin = ReplyContext("c2c", "admin", "c2c:admin", "remove-book", time.time())
+        await bot._dispatch_command(admin, "/移除书籍 B0001", "", [])
+        assert saved_pdf.is_file()
+
+    try:
+        asyncio.run(check())
+    finally:
+        bot.store.close()
+
+
+def test_book_library_reuses_shared_page_spec_regex(tmp_path):
+    import book_library
+    import pdf_tools
+
+    assert book_library.BOOK_PAGE_SPEC_RE is pdf_tools.BOOK_PAGE_SPEC_RE
+    library = book_library.BookLibrary(tmp_path)
+    source = tmp_path / "book.pdf"
+    with pdfium.PdfDocument.new() as pdf:
+        pdf.new_page(100, 100).close()
+        pdf.save(source)
+    with library.staged_pdf() as staged:
+        shutil.copyfile(source, staged)
+        library.add(staged, "物理讲义")
+    item, tail = library.reference("B0001 第1页 第2题")
+    assert item["pdf_selection"] == "第1页"
+    assert item["question_target"] == "第2题"
+    assert tail == ""

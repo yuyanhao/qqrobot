@@ -15,7 +15,7 @@ from uuid import uuid4
 # Load .env before pdf_tools computes optional limits at import time.
 from settings import Settings
 
-from pdf_tools import PDFError, pdf_page_count, _select_pages
+from pdf_tools import BOOK_PAGE_SPEC_RE, PDFError, pdf_page_count, _select_pages
 
 BOOK_ID = r"B[0-9]{4,}"
 BOOK_UPLOAD_DISK_RESERVE_MB = 64
@@ -32,7 +32,6 @@ def _env_limit(name, default, low, high):
 MAX_BOOK_PDF_MB = _env_limit("BOOK_MAX_PDF_MB", 100, 1, 2048)
 MAX_BOOK_LIBRARY_MB = _env_limit("BOOK_LIBRARY_MAX_MB", 1024, 1, 10240)
 _BOOK_REQUEST = re.compile(rf"^\s*({BOOK_ID})\s+([\s\S]+)$", re.I)
-_BOOK_PAGE_SPEC = re.compile(r"(?:第\s*)?[+\-]?\d[\d\s.第页+\-–—~～至到、,，和及/]*页", re.I)
 _QUESTION_TARGET = re.compile(r"第\s*(?:\d{1,3}|[〇零一二三四五六七八九十百千万两]+)\s*(?:道)?题")
 
 
@@ -210,7 +209,7 @@ class BookLibrary:
         if not match:
             raise ValueError("请填写书籍编号和物理页码，例如 B0001 第3-5页。")
         book_id, request = match.groups()
-        page = _BOOK_PAGE_SPEC.search(request)
+        page = BOOK_PAGE_SPEC_RE.search(request)
         if not page:
             raise ValueError("请填写书籍编号和物理页码，例如 B0001 第3-5页。")
         spec = page.group().strip()
@@ -222,7 +221,7 @@ class BookLibrary:
         tail = request
         if question:
             tail = tail[:question.start()] + tail[question.end():]
-        remaining_page = _BOOK_PAGE_SPEC.search(tail)
+        remaining_page = BOOK_PAGE_SPEC_RE.search(tail)
         if remaining_page:
             tail = tail[:remaining_page.start()] + tail[remaining_page.end():]
         tail = re.sub(r"^\s*(?:的|[，,。:：、])\s*|\s*(?:的|[，,。:：、])\s*$", "", tail).strip()

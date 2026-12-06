@@ -7,10 +7,16 @@ from pathlib import Path
 SKILLS_DIR = Path(__file__).resolve().parent / "skills"
 
 
-@lru_cache(maxsize=1)
-def load_solver_instructions() -> str:
+@lru_cache(maxsize=4)
+def load_solver_instructions(domain: str | None = None) -> str:
+    if domain == "math":
+        names = ("math-solving", "math-physics-plotting")
+    elif domain == "physics":
+        names = ("physics-solving", "math-physics-plotting")
+    else:
+        names = ("math-solving", "physics-solving", "math-physics-plotting")
     blocks = []
-    for name in ("math-solving", "physics-solving", "math-physics-plotting"):
+    for name in names:
         path = SKILLS_DIR / name / "SKILL.md"
         text = path.read_text(encoding="utf-8-sig").strip()
         if text.startswith("---\n"):

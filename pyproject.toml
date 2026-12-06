@@ -1,6 +1,11 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "-ra"
+markers = [
+    "tex: tests requiring XeLaTeX compilation",
+    "slow: slow integration or rendering tests",
+]
 
 [tool.ruff]
 target-version = "py312"

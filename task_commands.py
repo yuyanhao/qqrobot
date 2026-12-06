@@ -226,14 +226,26 @@ class TaskCommands:
             parent_id = parent[1].upper() if parent else ""
             if parent:
                 collection_text = (parent[2] or "").strip()
-            await self._create_collection(context, collection_text, quoted, attachments, parent_id=parent_id)
+            book_items = []
+            if not parent_id and re.match(rf"{BOOK_ID}(?:\s+|$)", collection_text, re.I):
+                if len(attachments) >= 4:
+                    await self._text(context, "收集书籍时，同条最多附 3 个额外材料。")
+                    return
+                try:
+                    book_item, collection_text = BookLibrary(self.store.root).reference(collection_text)
+                except (PDFError, ValueError) as exc:
+                    await self._text(context, str(exc))
+                    return
+                book_items = [book_item]
+            await self._create_collection(
+                context, collection_text, quoted, [*book_items, *attachments], parent_id=parent_id)
             return
         match = TASK_COMMAND.fullmatch(text)
         if match:
             action, tid, tail = match[1] or "结果", match[2].upper(), (match[3] or "").strip()
             if action.casefold() == "pdf":
                 action = "PDF"
-            if match[1] == "结果" and not (attachments or quoted) and (part := RESULT_PART.fullmatch(tail)):
+            if action == "结果" and not (attachments or quoted) and (part := RESULT_PART.fullmatch(tail)):
                 action, tail = "文字稿", part[1]
             await self._task_command(context, action, tid, tail, quoted, attachments)
             return
@@ -590,8 +602,10 @@ class TaskCommands:
                     if pages:
                         selection = "第" + "、".join(map(str, sorted(pages))) + "页"
                         request["attachments"] = [
-                            {**extra, "pdf_selection": selection} if _is_pdf(extra) else extra
-                            for extra in attachments]
+                            item,
+                            *({**extra, "pdf_selection": selection} if _is_pdf(extra) else extra
+                              for extra in attachments),
+                        ]
                 await self._submit(context, request)
                 return
             if action == "引用" and re.fullmatch(BOOK_ID, args, re.I):
