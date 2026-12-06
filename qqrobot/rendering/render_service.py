@@ -8,11 +8,11 @@ from pathlib import Path
 import re
 import shutil
 
-from process_tools import run_worker
-from pdf_tools import PDFError
-from render import RenderError
+from qqrobot.core.process_tools import run_worker
+from qqrobot.media.pdf_tools import PDFError
+from qqrobot.rendering.render import RenderError
 
-WORKER = Path(__file__).with_name("render_worker.py")
+WORKER = "qqrobot.rendering.render_worker"
 
 
 async def render_artifacts_async(doc: dict, output_dir: Path, task_id: str,

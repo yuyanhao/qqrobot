@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import time
 from types import SimpleNamespace
 
-from qqmedia import QQMedia, QQMediaError
+from qqrobot.media.qqmedia import QQMedia, QQMediaError
 from test_delivery_modes import make_bot
 
 
@@ -79,7 +79,7 @@ def test_picker_falls_back_to_copyable_commands_on_qq_permission_error(tmp_path)
 
 def test_check_picker_skips_unread_questions_and_shows_submission_time(tmp_path, monkeypatch):
     now = datetime(2026, 1, 2, 7, 42, tzinfo=timezone.utc).timestamp()
-    monkeypatch.setattr("task_store.time.time", lambda: now)
+    monkeypatch.setattr("qqrobot.tasks.task_store.time.time", lambda: now)
     bot = make_bot(tmp_path)
     try:
         ready = [add_task(bot.store, f"ready-{i}") for i in range(3)]

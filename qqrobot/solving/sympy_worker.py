@@ -1,8 +1,8 @@
 import json
 import sys
-from process_tools import set_worker_limits
+from qqrobot.core.process_tools import set_worker_limits
 set_worker_limits(memory_mb=640, cpu_seconds=20)
-from safe_math import run
+from qqrobot.core.safe_math import run
 
 request = json.load(sys.stdin)
 results = []

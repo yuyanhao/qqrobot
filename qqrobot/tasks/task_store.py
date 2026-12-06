@@ -10,8 +10,8 @@ import shutil
 import sqlite3
 import time
 
-from message_input import _is_pdf
-from pdf_tools import PDFError, pdf_selection_page_count
+from qqrobot.core.message_input import _is_pdf
+from qqrobot.media.pdf_tools import PDFError, pdf_selection_page_count
 
 ACTIVE = ("queued", "reading", "planning", "searching", "calculating", "solving", "verifying", "rendering")
 TASK_RE = r"Q\d{6}-\d{6,10}"

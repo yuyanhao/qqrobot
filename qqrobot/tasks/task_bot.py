@@ -17,20 +17,21 @@ from botpy.http import Route
 from botpy.message import BaseMessage
 
 # Load .env before importing modules that read optional limits at import time.
-from settings import Settings, validate_environment
+from qqrobot.settings import Settings, validate_environment
 
-from ai import DeepSeek
-from book_library import BookLibrary
-from message_input import _is_pdf, clean_text, collect_attachments
-from qqmedia import QQMedia, qq_api_base_url
-from solver import Solver
-from task_commands import HELP as HELP
-from task_commands import TaskCommands
-from task_delivery import ReplyContext, TaskDelivery
-from task_queue import TaskQueue
-from task_store import TaskStore
+from qqrobot.providers import load_model_config
+from qqrobot.solving.ai import ModelClient
+from qqrobot.solving.book_library import BookLibrary
+from qqrobot.core.message_input import _is_pdf, clean_text, collect_attachments
+from qqrobot.media.qqmedia import QQMedia, qq_api_base_url
+from qqrobot.solving.solver import Solver
+from qqrobot.tasks.task_commands import HELP as HELP
+from qqrobot.tasks.task_commands import TaskCommands
+from qqrobot.tasks.task_delivery import ReplyContext, TaskDelivery
+from qqrobot.tasks.task_queue import TaskQueue
+from qqrobot.tasks.task_store import TaskStore
 
-log = logging.getLogger("qq-math")
+log = logging.getLogger("qqrobot.bot")
 RAW_EVENTS = OrderedDict()
 
 
@@ -70,9 +71,7 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
         self.store.recover()
         self.store.cleanup(self.settings.result_ttl)
         self._cleanup_retired_books()
-        self.ai = DeepSeek(os.environ["DEEPSEEK_API_KEY"], os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-                           os.getenv("DEEPSEEK_MODEL", "deepseek-flash"), os.getenv("DEEPSEEK_REASONING_EFFORT", "high"),
-                           vision_model=os.getenv("VISION_MODEL", "deepseek-flash"))
+        self.ai = ModelClient(load_model_config())
         self.media = QQMedia(os.environ["QQ_APPID"], os.environ["QQ_SECRET"], api_base_url,
                              active_delivery=self.settings.active_delivery)
         self.queue = asyncio.Queue()

@@ -7,11 +7,11 @@ from types import SimpleNamespace
 from PIL import Image
 import pytest
 
-from ai import AIError, DeepSeek
-from settings import Settings
-from solver import Solver
-from task_bot import TaskBot
-from task_store import TaskStore
+from qqrobot.solving.ai import AIError, ModelClient
+from qqrobot.settings import Settings
+from qqrobot.solving.solver import Solver
+from qqrobot.tasks.task_bot import TaskBot
+from qqrobot.tasks.task_store import TaskStore
 
 
 OWNER = "group:g:learner"
@@ -25,7 +25,7 @@ class StudyChat:
         bot = self.bot = object.__new__(TaskBot)
         bot.store = TaskStore(tmp_path)
         bot.settings = Settings(data_dir=tmp_path, search=False, verify=False, sympy=sympy)
-        bot.ai = object.__new__(DeepSeek)
+        bot.ai = object.__new__(ModelClient)
         bot.ai._chat = chat
         bot.ai.vision_model, bot.ai.solve_max_tokens = "fake-vision", 8192
         bot.media = SimpleNamespace(send_text=self.send_text)
@@ -67,7 +67,7 @@ def photo(monkeypatch):
     async def download(*args, **kwargs):
         return SimpleNamespace(data=buffer.getvalue())
 
-    monkeypatch.setattr("solver.download_file", download)
+    monkeypatch.setattr("qqrobot.solving.solver.download_file", download)
     return [{"url": "https://example.com/input.png", "content_type": "image/png"}]
 
 

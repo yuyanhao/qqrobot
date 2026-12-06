@@ -7,12 +7,16 @@ from pathlib import Path
 import signal
 import sys
 
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+
 
 def worker_environment(workdir: Path) -> dict[str, str]:
     environment = {k: os.environ[k] for k in
                    ("PATH", "SystemRoot", "WINDIR", "LANG", "LC_ALL", "PDF_INPUT_MAX_PAGES")
                    if k in os.environ}
-    environment.update(PYTHONIOENCODING="utf-8", PYTHONNOUSERSITE="1",
+    pythonpath = os.pathsep.join(part for part in
+                                 (str(PROJECT_ROOT), os.environ.get("PYTHONPATH", "")) if part)
+    environment.update(PYTHONPATH=pythonpath, PYTHONIOENCODING="utf-8", PYTHONNOUSERSITE="1",
                        TMP=str(workdir), TEMP=str(workdir), TMPDIR=str(workdir),
                        HOME=str(workdir), XDG_CACHE_HOME=str(workdir / ".cache"),
                        MPLCONFIGDIR=str(workdir / ".mplcache"),
@@ -50,12 +54,14 @@ async def _kill(proc):
     await proc.wait()
 
 
-async def run_worker(script: Path, workdir: Path, args=(), *, timeout=120,
+async def run_worker(script: Path | str, workdir: Path, args=(), *, timeout=120,
                      payload: bytes | None = None) -> bytes:
     workdir = workdir.resolve()
     workdir.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-X", "utf8"]
+    command.extend([str(script.resolve())] if isinstance(script, Path) else ["-m", script])
     proc = await asyncio.create_subprocess_exec(
-        sys.executable, "-X", "utf8", str(script.resolve()), *map(str, args),
+        *command, *map(str, args),
         cwd=workdir, env=worker_environment(workdir),
         stdin=asyncio.subprocess.PIPE if payload is not None else asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,

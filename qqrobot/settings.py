@@ -1,4 +1,4 @@
-"""Runtime configuration and an offline check: python settings.py."""
+"""Runtime configuration and an offline check: python -m qqrobot.settings."""
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
@@ -6,7 +6,11 @@ import re
 from urllib.parse import urlparse
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).with_name(".env"))
+from qqrobot.providers import (legacy_overrides_ignored, load_model_config,
+                               search_credentials)
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
 
 
 def number(name, default, low, high):
@@ -50,7 +54,7 @@ def https_url(name, default, *, origin_only=False):
 
 @dataclass
 class Settings:
-    data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", str(Path(__file__).with_name("data")))))
+    data_dir: Path = field(default_factory=lambda: Path(os.getenv("DATA_DIR", str(PROJECT_ROOT / "data"))))
     job_timeout: int = field(default_factory=lambda: number("TASK_TIMEOUT", 1800, 120, 1800))
     solve_timeout: int = field(default_factory=lambda: number("SOLVE_TIMEOUT", 900, 60, 1200))
     verify_timeout: int = field(default_factory=lambda: number("VERIFY_TIMEOUT", 600, 30, 600))
@@ -64,44 +68,47 @@ class Settings:
     max_daily: int = field(default_factory=lambda: number("MAX_DAILY_TASKS", 50, 1, 500))
     result_ttl: int = field(default_factory=lambda: number("RESULT_TTL_DAYS", 7, 1, 30))
     disk_limit_mb: int = field(default_factory=lambda: number("RESULT_MAX_MB", 512, 64, 4096))
-    search_key: str = field(default_factory=lambda: os.getenv("DEEPSEEK_API_KEY", ""))
-    search_endpoint: str = field(default_factory=lambda: https_url("DEEPSEEK_SEARCH_ENDPOINT", "https://api.deepseek.com/v1/tools/search"))
+    search_key: str = field(default_factory=lambda: search_credentials()[0])
+    search_endpoint: str = field(default_factory=lambda: search_credentials()[1])
 
 
 def validate_environment(*, require_credentials=True):
     """Validate locally without contacting providers or displaying secret values."""
     settings = Settings()
-    if require_credentials:
-        missing = [name for name in ("QQ_APPID", "QQ_SECRET", "DEEPSEEK_API_KEY")
-                   if not os.getenv(name, "").strip()]
-        if missing:
-            raise ValueError("请先配置 .env：" + ", ".join(missing))
-    for name in ("QQ_APPID", "QQ_SECRET", "DEEPSEEK_API_KEY"):
+    config = load_model_config(require_credentials=False)
+    missing = [name for name in ("QQ_APPID", "QQ_SECRET")
+               if not os.getenv(name, "").strip()]
+    if not config.api_key:
+        missing.append("DEEPSEEK_API_KEY（或 LLM_API_KEY）" if config.is_deepseek else "LLM_API_KEY")
+    if require_credentials and missing:
+        raise ValueError("请先配置 .env：" + ", ".join(missing))
+    for name in ("QQ_APPID", "QQ_SECRET"):
         value = os.getenv(name, "")
         if value != value.strip() or any(ord(char) < 32 for char in value):
             raise ValueError(f"{name} 不能含首尾空白或控制字符")
-    base = https_url("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+    if config.api_key and (config.api_key != config.api_key.strip()
+                           or any(ord(char) < 32 for char in config.api_key)):
+        raise ValueError("模型密钥不能含首尾空白或控制字符")
     https_url("QQ_API_BASE_URL", "https://api.bot.qq.com", origin_only=True)
-    effort = os.getenv("DEEPSEEK_REASONING_EFFORT", "high").strip().lower()
-    if effort not in ("low", "high", "max"):
-        raise ValueError("DEEPSEEK_REASONING_EFFORT 必须为 low、high 或 max")
     for name in ("SOLVE_MAX_TOKENS", "VERIFY_MAX_TOKENS"):
         if name in os.environ:
-            number(name, 131072 if effort == "max" else 65536, 8192, 131072)
+            number(name, 131072 if config.reasoning_effort == "max" else 65536, 8192, 131072)
     number("PDF_INPUT_MAX_PAGES", 5, 1, 5)
     number("PDF_TASK_MAX_PAGES", 5, 1, 5)
     number("BOOK_MAX_PDF_MB", 100, 1, 2048)
     number("BOOK_LIBRARY_MAX_MB", 1024, 1, 10240)
-    model = os.getenv("DEEPSEEK_MODEL", "deepseek-flash").strip()
-    vision = os.getenv("VISION_MODEL", "deepseek-flash").strip()
-    if not model or not vision:
-        raise ValueError("DEEPSEEK_MODEL 和 VISION_MODEL 不能为空")
     warnings = []
-    if urlparse(base).hostname == "api.deepseek.com":
-        if model not in ("deepseek-flash", "deepseek-v4-pro"):
-            warnings.append("DEEPSEEK_MODEL 不在已验证列表中；仍会尝试启动，请确认该型号可用并保持 VISION_MODEL 为支持图片的型号")
-        if vision != "deepseek-flash":
-            warnings.append("VISION_MODEL 不在已验证的图片模型列表中；仍会尝试启动，请确认该型号支持图片输入")
+    if config.is_deepseek and urlparse(config.base_url).hostname == "api.deepseek.com":
+        if config.model not in ("deepseek-flash", "deepseek-v4-pro"):
+            warnings.append("LLM_MODEL / DEEPSEEK_MODEL 不在已验证列表中；仍会尝试启动，请确认该型号可用并保持识图模型为支持图片的型号")
+        if config.vision_model != "deepseek-flash":
+            warnings.append("VISION_MODEL / LLM_VISION_MODEL 不在已验证的图片模型列表中；仍会尝试启动，请确认该型号支持图片输入")
+    ignored_legacy = legacy_overrides_ignored()
+    if ignored_legacy:
+        warnings.append(f"当前模型供应商是 {config.label}，以下旧 DeepSeek 变量不会读取：" + ", ".join(ignored_legacy))
+    if settings.search and not settings.search_key:
+        warnings.append("SEARCH_ENABLED=true 但没有可用的搜索密钥：DeepSeek 部署会复用 DEEPSEEK_API_KEY；"
+                        "其他供应商请设置 SEARCH_API_KEY，或设 SEARCH_ENABLED=false 关闭搜索")
     if "DATA_DIR" in os.environ and not os.environ["DATA_DIR"].strip():
         raise ValueError("DATA_DIR 不能为空；使用默认目录时请删除这一行")
     if settings.solve_timeout + (settings.verify_timeout if settings.verify else 0) + 120 > settings.job_timeout:

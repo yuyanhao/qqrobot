@@ -3,7 +3,8 @@ import asyncio
 
 import pytest
 
-from ai import AIError, DeepSeek, validate_judgement
+from ai_fixtures import model_client
+from qqrobot.solving.ai import AIError, validate_judgement
 
 PROBLEM = "求 $\\int x^2 \\, dx$"
 SOLUTION = {"title": "解答", "problem_latex": PROBLEM, "steps": [{"text": "按幂函数积分", "math": "x^3/3+C"}],
@@ -12,7 +13,7 @@ SOLUTION = {"title": "解答", "problem_latex": PROBLEM, "steps": [{"text": "按
 
 
 def make_ai():
-    return DeepSeek("fake-key", "https://api.deepseek.com", "deepseek-flash")
+    return model_client()
 
 
 def test_a_passing_verdict_never_asks_for_a_rewrite():

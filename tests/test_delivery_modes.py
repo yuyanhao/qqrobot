@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from task_bot import HELP, ReplyContext, TaskBot
-from task_delivery import _split_text_reply
-from task_store import TaskStore
+from qqrobot.tasks.task_bot import HELP, ReplyContext, TaskBot
+from qqrobot.tasks.task_delivery import _split_text_reply
+from qqrobot.tasks.task_store import TaskStore
 
 
 class FakeMedia:
@@ -347,7 +347,7 @@ def test_registration_ack_offers_a_task_id_button(tmp_path):
 
 
 def test_group_pickers_mention_the_asker_but_c2c_does_not():
-    from task_delivery import mention_tag
+    from qqrobot.tasks.task_delivery import mention_tag
 
     group = ReplyContext("group", "g", "group:g:alice", "m", 0)
     direct = ReplyContext("c2c", "u", "c2c:u", "m", 0)
@@ -356,7 +356,7 @@ def test_group_pickers_mention_the_asker_but_c2c_does_not():
 
 
 def test_keyboard_rows_are_rejected_before_hitting_qq():
-    from qqmedia import QQMedia, QQMediaError
+    from qqrobot.media.qqmedia import QQMedia, QQMediaError
 
     async def check():
         media = QQMedia("app", "plain-secret", active_delivery=False)
@@ -376,7 +376,7 @@ def test_keyboard_rows_are_rejected_before_hitting_qq():
 
 
 def test_command_buttons_wrap_three_per_row():
-    from qqmedia import QQMedia
+    from qqrobot.media.qqmedia import QQMedia
 
     async def check():
         media = QQMedia("app", "plain-secret", active_delivery=False)
@@ -463,7 +463,7 @@ def test_legacy_result_without_page_count_recovers_metadata_and_delivery_mode(tm
                 calls.append((pdf_path, directory, start_page, count))
                 return {"total_pages": pages, "preview_paths": expected_previews}
 
-            monkeypatch.setattr("task_delivery.render_preview_async", recover)
+            monkeypatch.setattr("qqrobot.tasks.task_delivery.render_preview_async", recover)
             await bot._deliver(bot.store.get(tid), context())
             assert calls == [(Path(result["pdf_path"]), bot.store.task_dir(tid), 1, 3)]
             row = bot.store.get(tid)
@@ -496,7 +496,7 @@ def test_legacy_three_page_result_regenerates_missing_third_preview(tmp_path, mo
                 return {"total_pages": 3, "preview_paths": [
                     str(directory / f"preview-{page:03d}.png") for page in range(1, 4)]}
 
-            monkeypatch.setattr("task_delivery.render_preview_async", regenerate)
+            monkeypatch.setattr("qqrobot.tasks.task_delivery.render_preview_async", regenerate)
             await bot._deliver(bot.store.get(tid), context(seq=1))
             assert calls == [(Path(result["pdf_path"]), bot.store.task_dir(tid), 1, 3)]
             assert third.read_bytes() == b"regenerated third page"
@@ -524,7 +524,7 @@ def test_legacy_missing_preview_waits_for_render_lock_and_offers_pdf(tmp_path, m
                 calls.append(args)
                 raise AssertionError("another task owns the rendering lock")
 
-            monkeypatch.setattr("task_delivery.render_preview_async", should_not_render)
+            monkeypatch.setattr("qqrobot.tasks.task_delivery.render_preview_async", should_not_render)
             await bot.resource_lock.acquire()
             try:
                 await bot._deliver(bot.store.get(tid), context())

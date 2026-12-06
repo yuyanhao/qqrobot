@@ -6,11 +6,11 @@ import shutil
 import subprocess
 import sys
 
-from process_tools import set_worker_limits
+from qqrobot.core.process_tools import set_worker_limits
 set_worker_limits()
 
-from pdf_tools import render_pdf_batch, render_pdf_pages
-from render import RenderError, build_tex
+from qqrobot.media.pdf_tools import render_pdf_batch, render_pdf_pages
+from qqrobot.rendering.render import RenderError, build_tex
 
 
 def compile_tex(tex, binary):
@@ -31,7 +31,7 @@ def render_document(request, mode, directory):
     # Formulas rejected by the LaTeX whitelist degrade one by one; only a real
     # compiler failure still falls back to the whole-document source mode.
     notes: list[str] = []
-    from plot_tools import create_plots
+    from qqrobot.media.plot_tools import create_plots
     doc = request["doc"]
     plots, warnings = create_plots(doc.get("plots", []), directory) if doc.get("plots") else ([], [])
     figures = "\n".join(r"\begin{center}\includegraphics[width=.88\linewidth]{" + p.name +

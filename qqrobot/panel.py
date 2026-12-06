@@ -7,7 +7,7 @@ import json
 import os
 from urllib.parse import quote
 
-from qqmedia import QQMedia, QQMediaError
+from qqrobot.media.qqmedia import QQMedia, QQMediaError
 
 
 PANEL_PATH = "/v2/panels"

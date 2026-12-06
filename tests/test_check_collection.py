@@ -3,7 +3,7 @@ import time
 
 from test_collection_commands import (attachment, handle, make_bot,
                                      mock_cache_download)
-from task_bot import ReplyContext
+from qqrobot.tasks.task_bot import ReplyContext
 
 
 class RolesAI:

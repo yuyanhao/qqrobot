@@ -10,17 +10,16 @@ import logging
 import time
 
 from PIL import Image, ImageOps
-from ai import AIError, normalize_solution
-from book_library import BookLibrary
-from file_tools import DownloadError, download_file
-from input_cache import InputCacheError, attachment_limit, read_cached_attachment
-from message_input import _is_pdf, _is_text_file, _decode_text
-from pdf_tools import MAX_INPUT_PAGES, PDFError, pdf_task_page_budget
-from render import RenderError, display_problem_text, strip_page_furniture
-from render_service import render_artifacts_async, render_input_pdf_batches_async
-from search_tools import deepseek_search
-import sympy_tools
-
+from qqrobot.solving.ai import AIError, normalize_solution
+from qqrobot.solving.book_library import BookLibrary
+from qqrobot.media.file_tools import DownloadError, download_file
+from qqrobot.core.input_cache import InputCacheError, attachment_limit, read_cached_attachment
+from qqrobot.core.message_input import _is_pdf, _is_text_file, _decode_text
+from qqrobot.media.pdf_tools import MAX_INPUT_PAGES, PDFError, pdf_task_page_budget
+from qqrobot.rendering.render import RenderError, display_problem_text, strip_page_furniture
+from qqrobot.rendering.render_service import render_artifacts_async, render_input_pdf_batches_async
+from qqrobot.solving.search_tools import web_search
+from qqrobot.solving import sympy_tools
 log = logging.getLogger("qq-math.solver")
 
 STUDY_ACTIONS = ("提示", "查错")
@@ -378,8 +377,8 @@ class Solver:
     async def search(self, query):
         if not self.settings.search or not self.settings.search_key:
             return "未配置可用搜索服务；不要声称已联网或编造来源。", []
-        results = await deepseek_search(self.settings.search_key, query, count=4,
-                                        endpoint=self.settings.search_endpoint)
+        results = await web_search(self.settings.search_key, query, count=4,
+                                   endpoint=self.settings.search_endpoint)
         blocks, sources = [], []
         for number, item in enumerate(results, 1):
             title, url = str(item.get("title", "")), str(item.get("url", ""))

@@ -8,15 +8,15 @@ import re
 import shutil
 import time
 
-from ai import AIError
-from input_cache import (InputCacheError, cache_attachments, discard_cached_attachments,
+from qqrobot.solving.ai import AIError
+from qqrobot.core.input_cache import (InputCacheError, cache_attachments, discard_cached_attachments,
                          read_cached_attachment)
-from message_input import _is_pdf, _is_text_file
-from pdf_tools import (MAX_INPUT_PAGES, PDFError,
+from qqrobot.core.message_input import _is_pdf, _is_text_file
+from qqrobot.media.pdf_tools import (MAX_INPUT_PAGES, PDFError,
                        pdf_task_page_budget, split_pdf_selection)
-from render_service import render_input_pdf_batches_async
-from solver import STUDY_ACTIONS, InputError, normalize_image, study_problem
-from task_store import ACTIVE, QueueFull, describe
+from qqrobot.rendering.render_service import render_input_pdf_batches_async
+from qqrobot.solving.solver import STUDY_ACTIONS, InputError, normalize_image, study_problem
+from qqrobot.tasks.task_store import ACTIVE, QueueFull, describe
 
 log = logging.getLogger("qq-math")
 

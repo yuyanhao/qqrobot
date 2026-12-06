@@ -1,10 +1,20 @@
 # 更新记录
 
-## v1.0.5 — 2026-12-06
+## v1.0.6 — 2026-12-06
 
 - 修复：`repair_json_escapes` 不再将 `\n` 后紧跟中文字符（如 `\n设`）误判为 LaTeX 命令；`render_rich` 补全纯 `^`/`_`/`=`/`[]` 裸公式处理，跳过 `http(s)://` URL，并正确忽略转义 `\$`。
 - 修复：解除无界内存队列误限导致的 `/取消` 后虚假 `QueueFull`；补全书库条目收集去重、`collecting` 删除保护及 `/收集 B0001 第N页`、`Q... 第N段`、`/引用`+额外 PDF 等边界命令行为；取消任务不再触发最终投递；补充搜索重解不再被 `verify_timeout` 预扣挤占预算。
-- 性能与架构：合并题型规划与 SymPy 规划为 `DeepSeek.plan_task`，无计算步骤时直接跳过符号计算子进程；`load_solver_instructions` 按 `domain` 按需加载教学规范并缓存；新增 `MAX_CONCURRENT_SOLVES`（1–4，默认 1）实现远端推理与本地重任务解耦；`QQMedia.upload_file_path` 将磁盘读取与哈希计算移出事件循环并对分片 `PUT` 瞬时故障重试；`disk_bytes` 统计移至后台线程并节流清理频率；规范 `install_raw_event_hook` 与共享 `BOOK_PAGE_SPEC_RE`。
+- 性能与架构：合并题型规划与 SymPy 规划为 `ModelClient.plan_task`，无计算步骤时直接跳过符号计算子进程；`load_solver_instructions` 按 `domain` 按需加载教学规范并缓存；新增 `MAX_CONCURRENT_SOLVES`（1–4，默认 1）实现远端推理与本地重任务解耦；`QQMedia.upload_file_path` 将磁盘读取与哈希计算移出事件循环并对分片 `PUT` 瞬时故障重试；`disk_bytes` 统计移至后台线程并节流清理频率；抽离 `install_raw_event_hook` 与共享 `BOOK_PAGE_SPEC_RE`。
+
+## v1.0.5 — 2026-11-20
+
+- 新增可插拔模型供应商：支持任何 OpenAI 兼容的 Chat Completions 接口，内置 DeepSeek、OpenAI、OpenRouter、Anthropic（兼容接口）、Gemini（兼容接口）、通义千问、Kimi、智谱、SiliconFlow、Ollama、LM Studio 和 custom。用 `LLM_PROVIDER` / `LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` / `LLM_VISION_MODEL` 切换，不需要改代码。
+- 兼容旧部署：不设置 `LLM_*` 时继续读取 `DEEPSEEK_*`，现有 `.env` 原样可用；`setup.sh` 只在 `/opt/qq-math-bot/.env` 不存在时复制模板，升级不需要修改配置文件。
+- 供应商差异按配置发送：DeepSeek 的 `thinking` 参数和 OpenAI 的 `reasoning_effort` 只发给对应接口；个别接口不支持的 `response_format`、`max_tokens` 等参数会自动去掉并重试一次。识图模型可单独设置；未配置时给出明确错误。
+- 搜索配置独立于模型：DeepSeek 部署继续复用模型密钥；其他供应商填写 `SEARCH_API_KEY` 后仍可用 DeepSeek Search API，或设 `SEARCH_ENABLED=false` 关闭搜索。
+- 仓库布局整理：所有 Python 模块移入 `qqrobot/` 包，按 `core`、`solving`、`media`、`rendering`、`tasks` 分组；启动入口改为 `python -m qqrobot`，面板改为 `python -m qqrobot.panel`，Dockerfile、systemd 单元、CI 和测试同步更新。
+- 移除一次性的 `update_delivery.sh`、`update_pdf_input.sh`、`update_search.sh`、`repair_pdf.sh` 以及未被引用的 `reader_tools.py`；升级统一使用完整压缩包和 `setup.sh`。
+- 新增供应商配置、参数降级和兼容旧变量的回归测试；本地 Windows 离线回归 **438 passed, 2 skipped**（缺少 XeLaTeX 与符号链接权限的用例跳过），通过 ruff、版本一致性检查和离线配置检查。Linux CI 会安装 XeLaTeX 并运行全部渲染用例。
 
 ## v1.0.4 — 2026-11-20
 

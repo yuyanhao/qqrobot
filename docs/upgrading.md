@@ -1,5 +1,54 @@
 # 升级指南
 
+## 从 v1.0.4 升级到 v1.0.5（不需要修改 `.env`）
+
+v1.0.5 默认供应商仍是 DeepSeek，现有 `.env` 里的 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`VISION_MODEL` 等变量会作为新配置的回退值继续生效。代码已移入 `qqrobot/` 包，启动命令由 `task_bot.py` 改为 `python -m qqrobot`，因此**必须用新版 `setup.sh` 更新 systemd 单元**，不能只把代码解压覆盖到 `/opt/qq-math-bot`。
+
+先等待当前任务完成，只备份配置与数据：
+
+```bash
+sudo systemctl stop qqbot 2>/dev/null || true
+sudo systemctl stop qq-math-bot
+stamp=$(date +%Y%m%d-%H%M%S)
+sudo tar -czf "/root/qq-math-bot-before-v1.0.5-$stamp.tar.gz" -C /opt/qq-math-bot .env data
+cd /tmp
+curl -fL https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.5.tar.gz -o qqrobot-v1.0.5.tar.gz
+rm -rf qqrobot-v1.0.5 && mkdir -p qqrobot-v1.0.5
+tar -xzf qqrobot-v1.0.5.tar.gz --strip-components=1 -C qqrobot-v1.0.5
+cd qqrobot-v1.0.5
+sudo bash setup.sh
+sudo -u qqbot /opt/qq-math-bot/.venv/bin/python -m qqrobot.panel --apply
+grep -x 1.0.5 /opt/qq-math-bot/VERSION
+```
+
+检查：
+
+```bash
+sudo systemctl status qq-math-bot --no-pager
+sudo journalctl -u qq-math-bot -n 100 --no-pager
+```
+
+`setup.sh` 会保留 `/opt/qq-math-bot/.env` 与 `data/`，复制 `qqrobot/`、`skills/` 和 `VERSION`，更新依赖、重写 systemd 单元并重启服务。旧的扁平 `*.py` 文件会留在安装目录，但不会被新入口加载；确认运行正常后可以删除。
+
+以后要换模型时，只需在同一份 `.env` 里追加以下变量（不需要删掉原来的 `DEEPSEEK_*`）：
+
+```dotenv
+LLM_PROVIDER=openai
+LLM_API_KEY=你的模型密钥
+LLM_MODEL=你的模型名
+LLM_VISION_MODEL=支持图片的模型名
+```
+
+然后 `sudo systemctl restart qq-math-bot`。DeepSeek 部署不需要加任何新变量。Docker 部署把上面的代码更新换成：
+
+```bash
+cd /path/to/qqrobot
+git fetch --tags
+git checkout v1.0.5
+docker compose up -d --build
+docker compose exec qqbot python -m qqrobot.panel --apply
+```
+
 ## 从 v1.0.3 升级到 v1.0.4
 
 只改代码和面板，不动 `.env` 结构（时间预算若还没调，顺手同步）：
@@ -148,7 +197,7 @@ docker compose exec qqbot python qq_panel.py --apply
 
 ## 验证
 
-1. 服务状态和日志无 traceback；`VERSION` 为 `1.0.0`。
+1. 服务状态和日志无 traceback；`VERSION` 与当前发布版本一致（v1.0.5 为 `1.0.5`）。
 2. 在 QQ 私聊和群聊分别验证：`/帮助`、文字题、图片题、指定 PDF 页、查询、追问、取消和结果领取。
 3. 验证新流程：`/收集` 多张材料 → `/解题 收集号`；`/收集` 题目和草稿 → `/查错 收集号`；`/取消`。
 4. 面板显示 `/查错`、`/解题`、`/取消` 的新说明。

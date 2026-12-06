@@ -11,8 +11,8 @@ import time
 from urllib.parse import quote, urlparse
 
 import aiohttp
-from file_tools import PublicResolver, _check_public_url
-from settings import flag
+from qqrobot.media.file_tools import PublicResolver, _check_public_url
+from qqrobot.settings import flag
 
 QQ_KEYBOARD_ROWS = 5
 _CHUNK_PUT_RETRIES = 2

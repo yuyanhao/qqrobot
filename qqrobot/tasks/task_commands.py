@@ -14,14 +14,14 @@ from urllib.parse import urlparse
 
 from aiohttp import ClientError
 
-from book_library import (BOOK_ID, BOOK_UPLOAD_DISK_RESERVE_MB, MAX_BOOK_LIBRARY_MB,
+from qqrobot.solving.book_library import (BOOK_ID, BOOK_UPLOAD_DISK_RESERVE_MB, MAX_BOOK_LIBRARY_MB,
                           MAX_BOOK_PDF_MB, BookLibrary)
-from file_tools import DownloadError, download_file
-from message_input import _is_pdf
-from pdf_tools import (MAX_INPUT_PAGES, MAX_INPUT_PDF_MB, PDFError,
+from qqrobot.media.file_tools import DownloadError, download_file
+from qqrobot.core.message_input import _is_pdf
+from qqrobot.media.pdf_tools import (MAX_INPUT_PAGES, MAX_INPUT_PDF_MB, PDFError,
                        pdf_pages_from_text, split_pdf_selection)
-from solver import study_problem
-from task_store import ACTIVE, STATES, TASK_RE, describe
+from qqrobot.solving.solver import study_problem
+from qqrobot.tasks.task_store import ACTIVE, STATES, TASK_RE, describe
 
 QUESTION_REFERENCE = re.compile(r"#?(" + TASK_RE + r")(?:\s+([\s\S]+))?", re.I)
 PENDING_BOOK_UPLOAD_TTL_SECONDS = 15 * 60

@@ -8,10 +8,10 @@ from urllib.parse import urlparse
 from PIL import Image
 import pytest
 
-from file_tools import DownloadedFile
-from solver import Solver
-from task_bot import HELP, RAW_EVENTS, TaskBot
-from task_store import TaskStore
+from qqrobot.media.file_tools import DownloadedFile
+from qqrobot.solving.solver import Solver
+from qqrobot.tasks.task_bot import HELP, RAW_EVENTS, TaskBot
+from qqrobot.tasks.task_store import TaskStore
 
 
 class FakeMedia:
@@ -56,7 +56,7 @@ def mock_cache_download(monkeypatch):
         calls.append(number)
         return DownloadedFile(png(number), f"page-{number}.png", "image/png", url)
 
-    monkeypatch.setattr("input_cache.download_file", download)
+    monkeypatch.setattr("qqrobot.core.input_cache.download_file", download)
     return calls
 
 
@@ -132,7 +132,7 @@ def test_supplement_command_appends_text_and_image_to_collecting_task(tmp_path, 
 
 def test_collected_images_survive_restart_and_url_expiry(tmp_path, monkeypatch):
     async def check():
-        from input_cache import read_cached_attachment
+        from qqrobot.core.input_cache import read_cached_attachment
 
         bot = make_bot(tmp_path)
         try:
@@ -150,8 +150,8 @@ def test_collected_images_survive_restart_and_url_expiry(tmp_path, monkeypatch):
             async def expired(*args, **kwargs):
                 raise AssertionError("saved local images must not be downloaded again")
 
-            monkeypatch.setattr("solver.download_file", expired)
-            monkeypatch.setattr("input_cache.download_file", expired)
+            monkeypatch.setattr("qqrobot.solving.solver.download_file", expired)
+            monkeypatch.setattr("qqrobot.core.input_cache.download_file", expired)
             await handle(bot, f"/解题 {tid}", "start")
             assert bot.queue.qsize() == 1
 
@@ -315,7 +315,7 @@ def test_start_during_initial_receipt_waits_for_first_photo(tmp_path, monkeypatc
 
 def test_initial_photo_failure_blocks_start_until_photo_is_saved_after_restart(tmp_path, monkeypatch):
     async def check():
-        from file_tools import DownloadError
+        from qqrobot.media.file_tools import DownloadError
 
         bot = make_bot(tmp_path)
 
@@ -323,7 +323,7 @@ def test_initial_photo_failure_blocks_start_until_photo_is_saved_after_restart(t
             raise DownloadError("QQ 图片地址暂时不可用")
 
         try:
-            monkeypatch.setattr("input_cache.download_file", failed_download)
+            monkeypatch.setattr("qqrobot.core.input_cache.download_file", failed_download)
             await handle(bot, "/收集 求图中函数的极限", "create", [attachment(1)])
             tid = bot.store.collecting("u")["task_id"]
             failed = bot.store.get(tid)

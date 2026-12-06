@@ -6,11 +6,11 @@ import shutil
 import pytest
 import pypdfium2 as pdfium
 
-from ai import AIError
-from render import RenderError
-from render_service import render_artifacts_async, render_preview_async
-from solver import InputError, Solver
-from task_store import TaskStore
+from qqrobot.solving.ai import AIError
+from qqrobot.rendering.render import RenderError
+from qqrobot.rendering.render_service import render_artifacts_async, render_preview_async
+from qqrobot.solving.solver import InputError, Solver
+from qqrobot.tasks.task_store import TaskStore
 
 PHYSICS_PROBLEM = "一个质量为m的小球从H处释放，初速度向下v0（未知），原速率反弹后恰好与一个从H+h高度（h未知）静止释放的M在H处弹性碰撞，m再次从地面反弹后，又恰好在H高度与回落的M发生第二次碰撞，求v0和h"
 
@@ -33,7 +33,7 @@ def test_physics_text_and_extra_reach_solver_and_verifier(monkeypatch, tmp_path)
             raise AIError("模拟复核超时", "timeout", "复核")
     async def fake_render(doc, directory, tid):
         return {"total_pages": 6, "preview_paths": [], "plot_warnings": []}
-    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
+    monkeypatch.setattr("qqrobot.solving.solver.render_artifacts_async", fake_render)
     config = SimpleNamespace(sympy=False, verify=True, search=False, solve_timeout=600, verify_timeout=300)
     store = TaskStore(tmp_path)
     task, _ = store.create("u", "m", "c2c", "u", {"text": PHYSICS_PROBLEM, "extra": "先说明碰撞前后正方向", "attachments": []})
@@ -68,8 +68,8 @@ def test_exhausted_job_budget_skips_verification_and_keeps_the_solution(monkeypa
     async def fake_render(doc, directory, tid):
         return {"total_pages": 2, "preview_paths": [], "plot_warnings": []}
 
-    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
-    monkeypatch.setattr("solver.time", Clock)
+    monkeypatch.setattr("qqrobot.solving.solver.render_artifacts_async", fake_render)
+    monkeypatch.setattr("qqrobot.solving.solver.time", Clock)
     config = SimpleNamespace(sympy=False, verify=True, search=False, solve_timeout=600,
                              verify_timeout=300, job_timeout=150)
     store = TaskStore(tmp_path)
@@ -107,7 +107,7 @@ def test_exhausted_budget_fails_before_calling_the_model(tmp_path):
 def test_text_attachment_is_in_actual_problem(monkeypatch, tmp_path):
     async def download(*args, **kwargs):
         return SimpleNamespace(data="附件原题：求定积分".encode("utf-8"))
-    monkeypatch.setattr("solver.download_file", download)
+    monkeypatch.setattr("qqrobot.solving.solver.download_file", download)
     store = TaskStore(tmp_path)
     task, _ = store.create("u", "m", "c2c", "u", {"text": "请解附件", "attachments": [{"url": "https://example.com/p.txt", "name": "p.txt"}]})
     solver = Solver(store, None, SimpleNamespace())
@@ -127,7 +127,7 @@ def test_failed_pdf_keeps_text_and_reports_failed_render(monkeypatch, tmp_path):
     async def failed_render(doc, directory, tid):
         raise RenderError("synthetic compiler failure")
 
-    monkeypatch.setattr("solver.render_artifacts_async", failed_render)
+    monkeypatch.setattr("qqrobot.solving.solver.render_artifacts_async", failed_render)
     config = SimpleNamespace(sympy=False, verify=False, search=False, solve_timeout=600, verify_timeout=300)
     store = TaskStore(tmp_path)
     try:
@@ -200,9 +200,9 @@ def test_search_followup_uses_remaining_solve_budget_without_verify_hold(monkeyp
     async def fake_render(doc, directory, tid):
         return {"total_pages": 1, "preview_paths": [], "plot_warnings": []}
 
-    monkeypatch.setattr("solver.deepseek_search", fake_search)
-    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
-    monkeypatch.setattr("solver.time", Clock)
+    monkeypatch.setattr("qqrobot.solving.solver.web_search", fake_search)
+    monkeypatch.setattr("qqrobot.solving.solver.render_artifacts_async", fake_render)
+    monkeypatch.setattr("qqrobot.solving.solver.time", Clock)
     config = SimpleNamespace(sympy=False, verify=True, search=True, search_key="fake",
                              search_endpoint="https://api.deepseek.com/v1/tools/search",
                              solve_timeout=600, verify_timeout=600, job_timeout=1000)
@@ -254,8 +254,8 @@ def test_solver_prefers_plan_task_skips_empty_sympy_and_guards_local_work(monkey
         events.append("render")
         return {"total_pages": 1, "preview_paths": [], "plot_warnings": []}
 
-    monkeypatch.setattr("solver.sympy_tools.execute", fake_execute)
-    monkeypatch.setattr("solver.render_artifacts_async", fake_render)
+    monkeypatch.setattr("qqrobot.solving.solver.sympy_tools.execute", fake_execute)
+    monkeypatch.setattr("qqrobot.solving.solver.render_artifacts_async", fake_render)
     config = SimpleNamespace(sympy=True, verify=False, search=False, search_key="",
                              search_endpoint="", solve_timeout=600, verify_timeout=600, job_timeout=1000)
     store = TaskStore(tmp_path)

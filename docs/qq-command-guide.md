@@ -32,9 +32,10 @@
 也可在云端把书籍传到机器人服务账号能读取的位置，再以该账号运行下列命令。默认 systemd 服务账号是 qqbot，数据目录是 /opt/qq-math-bot/data。
 
 ~~~bash
-python book_library.py --data-dir /opt/qq-math-bot/data add /path/to/book.pdf '数学分析上册' --summary '极限、连续与微分'
-python book_library.py --data-dir /opt/qq-math-bot/data list
-python book_library.py --data-dir /opt/qq-math-bot/data remove B0001
+cd /opt/qq-math-bot
+sudo -u qqbot .venv/bin/python -m qqrobot.solving.book_library --data-dir /opt/qq-math-bot/data add /path/to/book.pdf '数学分析上册' --summary '极限、连续与微分'
+sudo -u qqbot .venv/bin/python -m qqrobot.solving.book_library --data-dir /opt/qq-math-bot/data list
+sudo -u qqbot .venv/bin/python -m qqrobot.solving.book_library --data-dir /opt/qq-math-bot/data remove B0001
 ~~~
 
 ## 查错
@@ -96,10 +97,10 @@ python book_library.py --data-dir /opt/qq-math-bot/data remove B0001
 更新部署后，在装有依赖的源码目录运行下面的命令。第一条在本地预览配置，第二条使用部署目录的 QQ 配置同步。这是全局群聊面板，适用于这台机器人可用的群。发出指令后，仍按机器人现有的白名单和题号权限处理。若 QQ 已有其他全局群指令面板，脚本会提示核对。 [QQ 群聊指令面板接口](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/menu-panel/)
 
 ~~~bash
-python qq_panel.py
-python qq_panel.py --apply
+python -m qqrobot.panel
+python -m qqrobot.panel --apply
 ~~~
 
-默认 systemd 安装可在云端执行「sudo -u qqbot /opt/qq-math-bot/.venv/bin/python /opt/qq-math-bot/qq_panel.py --apply」。Docker 部署可执行「docker compose exec qqbot python qq_panel.py --apply」。成功后在手机 QQ 的机器人所在群点选 @ 机器人，并用「/帮助」做一次收发验证。
+默认 systemd 安装可在云端执行「sudo -u qqbot /opt/qq-math-bot/.venv/bin/python -m qqrobot.panel --apply」。Docker 部署可执行「docker compose exec qqbot python -m qqrobot.panel --apply」。成功后在手机 QQ 的机器人所在群点选 @ 机器人，并用「/帮助」做一次收发验证。
 
 也可在 [QQ 开放平台](https://q.qq.com/) 选择对应机器人。若管理端提供「发布配置 → 功能配置 → 指令配置」，可按上表填写指令名和简介，场景选「QQ群」，并按页面提示保存或提交。若页面自动添加「/」，指令名栏只填斜杠后的名称。 [腾讯机器人发布配置说明](https://github.com/tencent-connect/bot-docs/blob/main/docs/README.md#912-指令配置)

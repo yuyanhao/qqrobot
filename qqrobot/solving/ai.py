@@ -1,4 +1,4 @@
-"""DeepSeek Flash：识题、解题、可选自检。"""
+"""Model requests, JSON validation and repair for any OpenAI-compatible API."""
 
 from __future__ import annotations
 
@@ -12,9 +12,10 @@ import string
 import time
 
 from openai import AsyncOpenAI
-from skill_loader import load_solver_instructions
+from qqrobot.core.skill_loader import load_solver_instructions
+from qqrobot.providers import ModelConfig
 
-log = logging.getLogger("qq-deepseek-bot.ai")
+log = logging.getLogger("qqrobot.ai")
 
 # Seconds of the review budget held back for the rewrite; a fast judge keeps it.
 REWRITE_RESERVE = 180
@@ -405,18 +406,21 @@ def output_budget(name: str, effort: str) -> int:
     return max(8192, min(131072, value))
 
 
-class DeepSeek:
-    def __init__(self, api_key: str, base_url: str, model: str,
-                 reasoning_effort: str = "high", vision_model: str | None = None):
-        reasoning_effort = reasoning_effort.strip().lower()
-        if reasoning_effort not in ("low", "high", "max"):
-            raise ValueError("DEEPSEEK_REASONING_EFFORT 必须为 low、high 或 max")
-        self.model = model.strip()
-        self.vision_model = (vision_model or model).strip()
-        self.reasoning_effort = reasoning_effort
-        self.solve_max_tokens = output_budget("SOLVE_MAX_TOKENS", reasoning_effort)
-        self.verify_max_tokens = output_budget("VERIFY_MAX_TOKENS", reasoning_effort)
-        self.client = AsyncOpenAI(api_key=api_key, base_url=base_url.strip(),
+class ModelClient:
+    """One OpenAI-compatible client; provider differences live in ``ModelConfig``."""
+
+    def __init__(self, config: ModelConfig):
+        effort = config.reasoning_effort.strip().lower()
+        if effort not in ("low", "high", "max"):
+            raise ValueError("LLM_REASONING_EFFORT 必须为 low、high 或 max")
+        self.config = config
+        self.model = config.model.strip()
+        self.vision_model = (config.vision_model or config.model).strip()
+        self.reasoning_effort = effort
+        self.solve_max_tokens = output_budget("SOLVE_MAX_TOKENS", self.reasoning_effort)
+        self.verify_max_tokens = output_budget("VERIFY_MAX_TOKENS", self.reasoning_effort)
+        self.client = AsyncOpenAI(api_key=config.api_key or "not-needed",
+                                  base_url=config.base_url.strip(),
                                   timeout=660, max_retries=1)
 
     async def close(self):
@@ -460,19 +464,71 @@ class DeepSeek:
             raise AIError("模型返回空内容", "empty")
         return "".join(parts)
 
-    async def _chat(self, messages, max_tokens, thinking, timeout, stream=False, model=None):
-        kwargs = dict(model=model or self.model, messages=messages, max_tokens=max_tokens,
-                      response_format={"type": "json_object"},
-                      extra_body={"thinking": {"type": thinking}})
-        if thinking == "enabled":
-            kwargs["reasoning_effort"] = self.reasoning_effort
+    def _request_kwargs(self, messages, max_tokens, thinking, stream, model):
+        """Build only the parameters this provider understands.
+
+        DeepSeek accepts an explicit ``thinking`` switch; OpenAI-compatible
+        reasoning models use ``reasoning_effort``; every other provider gets
+        plain chat parameters.  ``_create`` drops optional fields if an
+        upstream server rejects them.
+        """
+        kwargs = dict(model=model or self.model, messages=messages, max_tokens=max_tokens)
+        if self.config.json_mode:
+            kwargs["response_format"] = {"type": "json_object"}
+        if self.config.thinking == "deepseek":
+            kwargs["extra_body"] = {"thinking": {"type": thinking}}
+        if thinking == "enabled" and self.config.thinking in ("deepseek", "openai"):
+            effort = self.reasoning_effort
+            if self.config.thinking == "openai" and effort == "max":
+                effort = "high"
+            kwargs["reasoning_effort"] = effort
         if stream:
             kwargs.update(stream=True, stream_options={"include_usage": True})
-        log.info("model_request model=%s thinking=%s effort=%s max_tokens=%s", kwargs["model"],
-                 thinking, kwargs.get("reasoning_effort", "none"), max_tokens)
+        return kwargs
+
+    async def _create(self, kwargs):
+        """Create one completion and retry once without unsupported extensions."""
+        try:
+            return await self.client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) not in (400, 422):
+                raise
+            detail = str(exc).lower()
+            adjusted = dict(kwargs)
+            changed = []
+            if "response_format" in detail and "response_format" in adjusted:
+                adjusted.pop("response_format")
+                changed.append("response_format")
+            if "reasoning_effort" in detail and "reasoning_effort" in adjusted:
+                adjusted.pop("reasoning_effort")
+                changed.append("reasoning_effort")
+            if (("max_tokens" in detail or "max_completion_tokens" in detail)
+                    and ("max_tokens" in adjusted or "max_completion_tokens" in adjusted)):
+                if "max_tokens" in adjusted:
+                    adjusted["max_completion_tokens"] = adjusted.pop("max_tokens")
+                else:
+                    adjusted["max_tokens"] = adjusted.pop("max_completion_tokens")
+                changed.append("max_tokens/max_completion_tokens")
+            if "thinking" in detail and "extra_body" in adjusted:
+                adjusted.pop("extra_body")
+                changed.append("thinking")
+            if "stream_options" in detail and "stream_options" in adjusted:
+                adjusted.pop("stream_options")
+                changed.append("stream_options")
+            if not changed:
+                raise
+            log.warning("model_parameter_fallback provider=%s fields=%s",
+                        self.config.provider, ",".join(changed))
+            return await self.client.chat.completions.create(**adjusted)
+
+    async def _chat(self, messages, max_tokens, thinking, timeout, stream=False, model=None):
+        kwargs = self._request_kwargs(messages, max_tokens, thinking, stream, model)
+        log.info("model_request provider=%s model=%s thinking=%s effort=%s max_tokens=%s",
+                 self.config.provider, kwargs["model"], thinking,
+                 kwargs.get("reasoning_effort", "none"), max_tokens)
         try:
             async with asyncio.timeout(timeout):
-                response = await self.client.chat.completions.create(**kwargs)
+                response = await self._create(kwargs)
                 if stream:
                     return await self._collect_stream(response)
                 if not getattr(response, "choices", None):
@@ -575,6 +631,8 @@ class DeepSeek:
 
     async def transcribe(self, images, user_text, timeout=120, *, draft=False, question_target="",
                          question_only=False, max_tokens=8000):
+        if not self.vision_model:
+            raise AIError("没有配置识图模型：请设置 LLM_VISION_MODEL", "config")
         if draft:
             prompt = DRAFT_VISION_PROMPT
         elif question_target:
@@ -605,6 +663,8 @@ class DeepSeek:
         """Label each supplied image as question, draft, both or unknown."""
         if not images:
             return {"roles": []}
+        if not self.vision_model:
+            raise AIError("没有配置识图模型：请设置 LLM_VISION_MODEL", "config")
         content = [{"type": "text", "text": f"共 {len(images)} 张图片，请按顺序判断每张图的角色。"}]
         for data, mime in images:
             content.append({"type": "image_url", "image_url": {

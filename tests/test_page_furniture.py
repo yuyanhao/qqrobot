@@ -4,7 +4,7 @@ import shutil
 import pypdfium2 as pdfium
 import pytest
 
-from render import RenderError, build_tex, sanitize_math, strip_page_furniture
+from qqrobot.rendering.render import RenderError, build_tex, sanitize_math, strip_page_furniture
 
 
 def test_footer_block_is_dropped_from_the_transcribed_problem():
@@ -58,7 +58,7 @@ def test_strict_build_still_rejects_unsupported_commands():
 
 @pytest.mark.skipif(not shutil.which("xelatex"), reason="XeLaTeX unavailable")
 def test_rejected_formula_degrades_instead_of_dumping_the_whole_document(tmp_path, monkeypatch):
-    from render_worker import render_document
+    from qqrobot.rendering.render_worker import render_document
 
     monkeypatch.chdir(tmp_path)
     doc = {"title": "降级", "problem_latex": "求 $y=2x$；一处 $\\foo{x}$ 不受支持；页脚符号 $3\\textbullet 4$。",

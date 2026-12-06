@@ -6,9 +6,9 @@ import hashlib
 import re
 from uuid import uuid4
 
-from file_tools import DownloadError, download_file
-from message_input import _is_pdf, _is_text_file
-from pdf_tools import MAX_INPUT_PDF_MB
+from qqrobot.media.file_tools import DownloadError, download_file
+from qqrobot.core.message_input import _is_pdf, _is_text_file
+from qqrobot.media.pdf_tools import MAX_INPUT_PDF_MB
 
 
 class InputCacheError(ValueError):

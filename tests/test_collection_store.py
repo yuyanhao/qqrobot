@@ -2,7 +2,7 @@ import time
 
 import pytest
 
-from task_store import QueueFull, TaskStore, describe
+from qqrobot.tasks.task_store import QueueFull, TaskStore, describe
 
 
 @pytest.fixture

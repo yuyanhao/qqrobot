@@ -3,10 +3,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from file_tools import DownloadError
-from input_cache import (InputCacheError, cache_attachments, discard_cached_attachments,
+from qqrobot.media.file_tools import DownloadError
+from qqrobot.core.input_cache import (InputCacheError, cache_attachments, discard_cached_attachments,
                          read_cached_attachment)
-from task_store import TaskStore
+from qqrobot.tasks.task_store import TaskStore
 
 
 @pytest.fixture
@@ -37,7 +37,7 @@ def downloader(monkeypatch, contents):
             raise value
         return SimpleNamespace(data=value)
 
-    monkeypatch.setattr("input_cache.download_file", download)
+    monkeypatch.setattr("qqrobot.core.input_cache.download_file", download)
     return calls
 
 

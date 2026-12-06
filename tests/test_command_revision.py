@@ -1,6 +1,7 @@
 import asyncio
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -13,11 +14,11 @@ import pypdfium2 as pdfium
 import pytest
 
 from test_delivery_modes import ReplyContext, context, make_bot
-from task_bot import RAW_EVENTS
+from qqrobot.tasks.task_bot import RAW_EVENTS
 
 
 def test_book_reference_is_global_and_uses_only_specified_pages(tmp_path):
-    from book_library import BookLibrary
+    from qqrobot.solving.book_library import BookLibrary
 
     library = BookLibrary(tmp_path)
     source = tmp_path / "book.pdf"
@@ -35,7 +36,7 @@ def test_book_reference_is_global_and_uses_only_specified_pages(tmp_path):
 
 
 def test_book_can_read_selected_page_of_pdf_above_regular_render_limit(tmp_path):
-    from pdf_tools import PDFError, render_pdf_batch
+    from qqrobot.media.pdf_tools import PDFError, render_pdf_batch
 
     source = tmp_path / "large.pdf"
     make_large_pdf(source, 11)
@@ -71,7 +72,7 @@ def test_collection_stores_each_pdf_selection_separately(tmp_path, monkeypatch):
         assert max_mb == 10
         return SimpleNamespace(data=b"same PDF")
 
-    monkeypatch.setattr("input_cache.download_file", download)
+    monkeypatch.setattr("qqrobot.core.input_cache.download_file", download)
     bot = make_collection_bot(tmp_path)
 
     async def scenario():
@@ -160,8 +161,8 @@ def test_pdf_page_budget_is_checked_before_registration(tmp_path):
 
 
 def test_secondary_pdf_selection_is_required_and_total_budget_is_five():
-    from task_queue import TaskQueue
-    from pdf_tools import PDFError
+    from qqrobot.tasks.task_queue import TaskQueue
+    from qqrobot.media.pdf_tools import PDFError
 
     book = {"book_id": "B0001", "name": "book.pdf", "pdf_selection": "第1-3页"}
     draft = {"url": "https://example.com/draft.pdf", "name": "draft.pdf"}
@@ -299,7 +300,7 @@ def test_check_treats_the_quoted_problem_and_current_draft_as_separate_materials
 
 
 def test_book_list_sends_fifteen_titles_per_message(tmp_path):
-    from book_library import BookLibrary
+    from qqrobot.solving.book_library import BookLibrary
 
     bot = make_bot(tmp_path)
     library = BookLibrary(tmp_path)
@@ -338,8 +339,8 @@ def test_book_list_sends_fifteen_titles_per_message(tmp_path):
 
 
 def test_removed_commands_are_excluded_from_help_and_panel():
-    from qq_panel import GROUP_COMMANDS
-    from task_commands import HELP
+    from qqrobot.panel import GROUP_COMMANDS
+    from qqrobot.tasks.task_commands import HELP
 
     for command in ("提示", "详解", "文字", "重排", "原解", "会了", "再练", "开始"):
         assert f"/{command}" not in HELP
@@ -379,7 +380,7 @@ def test_scheduled_cleanup_runs_without_incoming_messages(tmp_path, monkeypatch)
         if len(intervals) == 2:
             raise asyncio.CancelledError
 
-    monkeypatch.setattr("task_bot.asyncio.sleep", tick)
+    monkeypatch.setattr("qqrobot.tasks.task_bot.asyncio.sleep", tick)
     try:
         with pytest.raises(asyncio.CancelledError):
             asyncio.run(bot._cleanup_periodically())
@@ -390,16 +391,17 @@ def test_scheduled_cleanup_runs_without_incoming_messages(tmp_path, monkeypatch)
 
 
 def test_managing_book_from_cloud_cli_uses_same_catalog(tmp_path):
-    from book_library import BookLibrary
-    from pdf_tools import render_pdf_batch
+    from qqrobot.solving.book_library import BookLibrary
+    from qqrobot.media.pdf_tools import render_pdf_batch
 
     source = tmp_path / "book.pdf"
     make_large_pdf(source, 11)
-    script = Path(__file__).resolve().parents[1] / "book_library.py"
-    cli = [sys.executable, str(script), "--data-dir", str(tmp_path)]
+    project = Path(__file__).resolve().parents[1]
+    cli = [sys.executable, "-m", "qqrobot.solving.book_library", "--data-dir", str(tmp_path)]
 
     def run(*args):
-        return subprocess.run([*cli, *args], capture_output=True, encoding="utf-8", check=True).stdout
+        return subprocess.run([*cli, *args], cwd=project, capture_output=True,
+                              encoding="utf-8", check=True).stdout
 
     assert "B0001" in run("add", str(source), "Real Analysis", "--summary", "Limits")
     assert "Real Analysis" in run("list")
@@ -412,9 +414,9 @@ def test_managing_book_from_cloud_cli_uses_same_catalog(tmp_path):
 
 
 def test_book_rejects_pdf_above_the_configured_size_limit(tmp_path, monkeypatch):
-    import book_library
-    from book_library import BookLibrary
-    from pdf_tools import PDFError
+    from qqrobot.solving import book_library
+    from qqrobot.solving.book_library import BookLibrary
+    from qqrobot.media.pdf_tools import PDFError
 
     source = tmp_path / "oversized.pdf"
     make_large_pdf(source, 2)
@@ -428,9 +430,9 @@ def test_book_rejects_pdf_above_the_configured_size_limit(tmp_path, monkeypatch)
 
 
 def test_book_rejects_library_above_the_configured_quota(tmp_path, monkeypatch):
-    import book_library
-    from book_library import BookLibrary
-    from pdf_tools import PDFError
+    from qqrobot.solving import book_library
+    from qqrobot.solving.book_library import BookLibrary
+    from qqrobot.media.pdf_tools import PDFError
 
     source = tmp_path / "book.pdf"
     make_large_pdf(source, 2)
@@ -456,9 +458,10 @@ def test_invalid_model_tex_still_creates_readable_pdf(tmp_path):
         "steps": [{"text": "Derive the estimate", "math": r"x^{1+2"}],
         "answer_latex": "Result 42",
     }}), encoding="utf-8")
-    worker = Path(__file__).resolve().parents[1] / "render_worker.py"
-    result = subprocess.run([sys.executable, str(worker), request.name], cwd=tmp_path,
-                            capture_output=True, encoding="utf-8", timeout=40)
+    project = Path(__file__).resolve().parents[1]
+    environment = {**os.environ, "PYTHONPATH": str(project)}
+    result = subprocess.run([sys.executable, "-m", "qqrobot.rendering.render_worker", request.name],
+                            cwd=tmp_path, env=environment, capture_output=True, encoding="utf-8", timeout=40)
     assert result.returncode == 0, result.stderr
     metadata = json.loads(result.stdout)
     assert metadata["plot_warnings"]
@@ -468,8 +471,8 @@ def test_invalid_model_tex_still_creates_readable_pdf(tmp_path):
 
 
 def test_admin_private_book_import_can_be_referenced_in_any_group(tmp_path, monkeypatch):
-    from book_library import BookLibrary
-    from solver import Solver
+    from qqrobot.solving.book_library import BookLibrary
+    from qqrobot.solving.solver import Solver
 
     source = tmp_path / "book.pdf"
     with pdfium.PdfDocument.new() as pdf:
@@ -490,7 +493,7 @@ def test_admin_private_book_import_can_be_referenced_in_any_group(tmp_path, monk
         with source.open("rb") as file:
             shutil.copyfileobj(file, output)
 
-    monkeypatch.setattr("task_commands.download_file", download)
+    monkeypatch.setattr("qqrobot.tasks.task_commands.download_file", download)
 
     async def transcribe(images, text, **options):
         assert len(images) == 1
@@ -551,7 +554,7 @@ def test_admin_private_book_import_can_be_referenced_in_any_group(tmp_path, monk
             if len(intervals) > 1:
                 raise asyncio.CancelledError
 
-        monkeypatch.setattr("task_bot.asyncio.sleep", sleep)
+        monkeypatch.setattr("qqrobot.tasks.task_bot.asyncio.sleep", sleep)
         with pytest.raises(asyncio.CancelledError):
             await bot._cleanup_periodically()
         assert not saved_pdf.exists()
@@ -594,7 +597,7 @@ def test_cancelled_job_waiting_for_resource_lock_does_not_start(tmp_path):
 
 
 def test_book_reference_with_extra_pdf_keeps_both_book_and_pdf_attachment(tmp_path):
-    from book_library import BookLibrary
+    from qqrobot.solving.book_library import BookLibrary
 
     bot = make_bot(tmp_path)
     library = BookLibrary(tmp_path)
@@ -625,7 +628,7 @@ def test_book_reference_with_extra_pdf_keeps_both_book_and_pdf_attachment(tmp_pa
 
 
 def test_book_can_be_collected_and_protected_from_removal_until_started(tmp_path):
-    from book_library import BookLibrary
+    from qqrobot.solving.book_library import BookLibrary
 
     bot = make_bot(tmp_path)
     bot.collection_lock = asyncio.Lock()
@@ -658,8 +661,8 @@ def test_book_can_be_collected_and_protected_from_removal_until_started(tmp_path
 
 
 def test_book_library_reuses_shared_page_spec_regex(tmp_path):
-    import book_library
-    import pdf_tools
+    import qqrobot.media.pdf_tools as pdf_tools
+    import qqrobot.solving.book_library as book_library
 
     assert book_library.BOOK_PAGE_SPEC_RE is pdf_tools.BOOK_PAGE_SPEC_RE
     library = book_library.BookLibrary(tmp_path)

@@ -1,4 +1,8 @@
-"""DeepSeek 官方 Search API，复用模型 API Key。"""
+"""Optional web search through the DeepSeek Search API format.
+
+Search is independent of the chat model: DeepSeek deployments reuse the model
+key, while other providers need ``SEARCH_API_KEY`` (or search disabled).
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,7 @@ import logging
 
 import aiohttp
 
-log = logging.getLogger("qq-deepseek-bot.search")
+log = logging.getLogger("qqrobot.search")
 
 DEFAULT_ENDPOINT = "https://api.deepseek.com/v1/tools/search"
 
@@ -18,7 +22,7 @@ class SearchError(RuntimeError):
 def parse_results(data: dict) -> list[dict]:
     items = data.get("results") if isinstance(data, dict) else None
     if not isinstance(items, list):
-        raise SearchError("DeepSeek 搜索返回格式异常：缺少 results 列表")
+        raise SearchError("搜索返回格式异常：缺少 results 列表")
 
     results: list[dict] = []
     seen: set[str] = set()
@@ -44,7 +48,7 @@ def parse_results(data: dict) -> list[dict]:
     return results
 
 
-async def deepseek_search(
+async def web_search(
     api_key: str,
     query: str,
     count: int = 5,
@@ -52,7 +56,7 @@ async def deepseek_search(
     endpoint: str = DEFAULT_ENDPOINT,
 ) -> list[dict]:
     if not api_key:
-        raise SearchError("还没有配置 DEEPSEEK_API_KEY")
+        raise SearchError("还没有配置搜索密钥：请设置 SEARCH_API_KEY（DeepSeek 部署也可复用 DEEPSEEK_API_KEY）")
     query = (query or "").strip()[:128]
     if not query:
         raise SearchError("搜索词为空")
@@ -73,22 +77,22 @@ async def deepseek_search(
             async with session.post(endpoint, json=payload, headers=headers) as resp:
                 if resp.status >= 400:
                     if resp.status == 401:
-                        raise SearchError("DeepSeek API Key 无效（401）")
+                        raise SearchError("搜索 API Key 无效（401）")
                     if resp.status == 402:
-                        raise SearchError("DeepSeek 余额不足（402）")
+                        raise SearchError("搜索服务余额不足（402）")
                     if resp.status == 403:
-                        raise SearchError("DeepSeek 搜索无权限（403）")
+                        raise SearchError("搜索无权限（403）")
                     if resp.status == 429:
-                        raise SearchError("DeepSeek 搜索请求太频繁（429），稍后再试")
-                    raise SearchError(f"DeepSeek 搜索失败 HTTP {resp.status}")
+                        raise SearchError("搜索请求太频繁（429），稍后再试")
+                    raise SearchError(f"搜索失败 HTTP {resp.status}")
                 try:
                     data = await resp.json(content_type=None)
                 except Exception as exc:
-                    raise SearchError("DeepSeek 搜索返回的不是 JSON") from exc
+                    raise SearchError("搜索返回的不是 JSON") from exc
     except SearchError:
         raise
     except Exception as exc:
-        raise SearchError(f"DeepSeek 搜索连接失败（{type(exc).__name__}）") from exc
+        raise SearchError(f"搜索连接失败（{type(exc).__name__}）") from exc
 
     results = parse_results(data)
     log.info("搜索完成，结果数=%d", len(results))

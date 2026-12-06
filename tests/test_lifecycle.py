@@ -3,8 +3,8 @@ from pathlib import Path
 import time
 from types import SimpleNamespace
 
-from task_bot import TaskBot, ReplyContext
-from task_store import TaskStore
+from qqrobot.tasks.task_bot import TaskBot, ReplyContext
+from qqrobot.tasks.task_store import TaskStore
 
 
 def make_bot(tmp_path, run, timeout=1):
@@ -117,7 +117,7 @@ def test_restart_keeps_draft_without_recharging(tmp_path):
 
 
 def test_all_three_skills_are_loaded_into_solver_prompt():
-    from skill_loader import load_solver_instructions
+    from qqrobot.core.skill_loader import load_solver_instructions
     text = load_solver_instructions()
     for name in ('math-solving', 'physics-solving', 'math-physics-plotting'):
         assert f'【{name} 教学规范】' in text
@@ -196,7 +196,7 @@ def test_cancelling_queued_tasks_does_not_block_new_submissions(tmp_path):
 
 
 def test_load_solver_instructions_filters_by_domain():
-    from skill_loader import load_solver_instructions
+    from qqrobot.core.skill_loader import load_solver_instructions
 
     math_prompt = load_solver_instructions("math")
     physics_prompt = load_solver_instructions("physics")

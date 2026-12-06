@@ -2,7 +2,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import tempfile
-from process_tools import run_worker
+from qqrobot.core.process_tools import run_worker
 
 
 async def execute(calls: list[dict], timeout: int = 20, workdir: Path | None = None) -> list[dict]:
@@ -11,7 +11,7 @@ async def execute(calls: list[dict], timeout: int = 20, workdir: Path | None = N
         return []
     with tempfile.TemporaryDirectory(prefix="sympy-", dir=workdir) as temp:
         try:
-            output = await run_worker(Path(__file__).with_name("sympy_worker.py"), Path(temp),
+            output = await run_worker("qqrobot.solving.sympy_worker", Path(temp),
                                       timeout=timeout,
                                       payload=json.dumps({"calls": calls}).encode("utf-8"))
             return json.loads(output)["results"]

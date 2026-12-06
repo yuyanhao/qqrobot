@@ -6,9 +6,9 @@ import logging
 from pathlib import Path
 import time
 
-from qqmedia import QQMediaError
-from render_service import render_preview_async
-from task_store import describe, short_verification
+from qqrobot.media.qqmedia import QQMediaError
+from qqrobot.rendering.render_service import render_preview_async
+from qqrobot.tasks.task_store import describe, short_verification
 
 log = logging.getLogger("qq-math")
 TEXT_REPLY_LIMIT = 1800

@@ -13,9 +13,9 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 # Load .env before pdf_tools computes optional limits at import time.
-from settings import Settings
+from qqrobot.settings import Settings
 
-from pdf_tools import BOOK_PAGE_SPEC_RE, PDFError, pdf_page_count, _select_pages
+from qqrobot.media.pdf_tools import BOOK_PAGE_SPEC_RE, PDFError, pdf_page_count, _select_pages
 
 BOOK_ID = r"B[0-9]{4,}"
 BOOK_UPLOAD_DISK_RESERVE_MB = 64
