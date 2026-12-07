@@ -27,6 +27,59 @@ async def stop_worker(worker):
         pass
 
 
+def test_single_worker_does_not_reuse_job_lock_as_local_lock():
+    from contextlib import nullcontext
+    from qqrobot.tasks.task_bot import solver_local_lock
+
+    async def check():
+        resource_lock = asyncio.Lock()
+        local = solver_local_lock(SimpleNamespace(max_concurrent_solves=1), resource_lock)
+
+        async def local_section():
+            async with (local if local is not None else nullcontext()):
+                return "done"
+
+        # With one worker the job lock is held for the whole solve; the solver
+        # must not try to take that same non-reentrant lock for rendering.
+        async with resource_lock:
+            assert await asyncio.wait_for(local_section(), 0.5) == "done"
+        assert solver_local_lock(SimpleNamespace(max_concurrent_solves=2), resource_lock) is resource_lock
+
+    asyncio.run(check())
+
+
+def test_shutdown_cancels_running_solver_task(tmp_path):
+    async def check():
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def run(task):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        bot = make_bot(tmp_path, run, timeout=30)
+        bot.worker_tasks, bot.worker_task, bot.cleanup_task = [], None, None
+        bot.running_tasks = {}
+        bot.cancel_requested = set()
+        async def noop(*args, **kwargs):
+            return True
+        bot.media = SimpleNamespace(close=noop)
+        bot.ai = SimpleNamespace(close=noop)
+        bot._ensure_worker()
+
+        task, _ = bot.store.create('u', 'm1', 'c2c', 'u', {'text': '慢题'})
+        bot.queue.put_nowait(task['task_id'])
+        await asyncio.wait_for(started.wait(), 2)
+        await asyncio.wait_for(bot.shutdown(), 2)
+        assert cancelled.is_set()
+
+    asyncio.run(check())
+
+
 def test_cancel_running_job_keeps_worker_alive(tmp_path):
     async def check():
         started = asyncio.Event()

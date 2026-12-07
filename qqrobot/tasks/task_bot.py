@@ -35,6 +35,19 @@ log = logging.getLogger("qqrobot.bot")
 RAW_EVENTS = OrderedDict()
 
 
+def solver_local_lock(settings, resource_lock):
+    """Return the lock the solver may take for local heavy work.
+
+    With a single solve worker the worker already holds ``resource_lock`` for
+    the whole job.  ``asyncio.Lock`` is not reentrant, so handing that same lock
+    to the solver would deadlock at the first SymPy or rendering section.  In
+    that mode the job lock already serializes everything, so no local lock is
+    needed; with concurrent solves the local lock is what serializes SymPy,
+    plotting and XeLaTeX.
+    """
+    return resource_lock if getattr(settings, "max_concurrent_solves", 1) > 1 else None
+
+
 def install_raw_event_hook():
     """Patch botpy BaseMessage.__init__ once to retain recent raw event payloads."""
     current = BaseMessage.__init__
@@ -76,7 +89,8 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
                              active_delivery=self.settings.active_delivery)
         self.queue = asyncio.Queue()
         self.resource_lock = asyncio.Lock()
-        self.solver = Solver(self.store, self.ai, self.settings, local_lock=self.resource_lock)
+        self.solver = Solver(self.store, self.ai, self.settings,
+                             local_lock=solver_local_lock(self.settings, self.resource_lock))
         self.collection_lock = asyncio.Lock()
         self.book_import_lock = asyncio.Lock()
         self.book_admin_openid = os.getenv("BOOK_ADMIN_OPENID", "").strip()
@@ -185,6 +199,11 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
         workers = list(getattr(self, "worker_tasks", []) or [])
         if self.worker_task and self.worker_task not in workers:
             workers.append(self.worker_task)
+        running = list(getattr(self, "running_tasks", {}).values())
+        if self.running_task and self.running_task not in running:
+            running.append(self.running_task)
+        for task in running:
+            task.cancel()
         for worker in workers:
             worker.cancel()
         for worker in workers:
@@ -192,6 +211,8 @@ class TaskBot(TaskCommands, TaskQueue, TaskDelivery, botpy.Client):
                 await worker
             except asyncio.CancelledError:
                 pass
+        if running:
+            await asyncio.gather(*running, return_exceptions=True)
         await self.media.close()
         await self.ai.close()
         self.store.close()

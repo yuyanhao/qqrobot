@@ -402,7 +402,11 @@ class Solver:
             return
         # Leave a reserve for rendering and delivery: one slow stage must never
         # eat the whole job budget and lose an otherwise finished solution.
-        reserved, job_budget = 60, int(getattr(self.settings, "job_timeout", 0) or 0)
+        # render_artifacts_async allows its worker 120s, so 60s was too small:
+        # a slow solve/verify could leave less than the rendering timeout.  Keep
+        # at least half of small configured budgets usable for solving.
+        job_budget = int(getattr(self.settings, "job_timeout", 0) or 0)
+        reserved = min(180, max(60, job_budget // 2)) if job_budget else 60
         deadline = time.monotonic() + max(1, job_budget - reserved) if job_budget else 0.0
 
         def budget(stage_limit):

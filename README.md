@@ -4,7 +4,7 @@
 ![Release](https://img.shields.io/github/v/release/yuyanhao/qqrobot)
 ![License](https://img.shields.io/github/license/yuyanhao/qqrobot)
 
-当前代码版本：**v1.0.6**。变更内容见 [CHANGELOG.md](CHANGELOG.md)。
+当前代码版本：**v1.0.7**。变更内容见 [CHANGELOG.md](CHANGELOG.md)。
 
 `VERSION` 保存版本号；主分支更新此文件时，发布流程会创建对应 Git 标签和 GitHub Release。
 
@@ -202,9 +202,9 @@ python -m pytest -q
 
 ## 更新
 
-### 不改 `.env` 升级到 v1.0.6
+### 不改 `.env` 升级到 v1.0.7
 
-v1.0.6 默认仍使用 DeepSeek，并继续读取现有 `.env` 中的 `DEEPSEEK_*`；`setup.sh` 只在安装目录没有 `.env` 时复制模板，因此不需要重新填写或替换配置文件。自 v1.0.5 起代码已移入 `qqrobot/` 包，启动命令为 `python -m qqrobot`，`setup.sh` 会一并更新 systemd 单元。
+v1.0.7 默认仍使用 DeepSeek，并继续读取现有 `.env` 中的 `DEEPSEEK_*`；`setup.sh` 只在安装目录没有 `.env` 时复制模板，因此不需要重新填写或替换配置文件。自 v1.0.5 起代码已移入 `qqrobot/` 包，启动命令为 `python -m qqrobot`，`setup.sh` 会一并更新 systemd 单元。
 
 先等待当前任务完成，然后只备份 `.env` 和 `data/`：
 
@@ -212,15 +212,15 @@ v1.0.6 默认仍使用 DeepSeek，并继续读取现有 `.env` 中的 `DEEPSEEK_
 sudo systemctl stop qqbot || true
 sudo systemctl stop qq-math-bot || true
 stamp=$(date +%Y%m%d-%H%M%S)
-sudo tar -czf "/root/qq-math-bot-before-v1.0.6-$stamp.tar.gz" -C /opt/qq-math-bot .env data
+sudo tar -czf "/root/qq-math-bot-before-v1.0.7-$stamp.tar.gz" -C /opt/qq-math-bot .env data
 cd /tmp
-curl -fL https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.6.tar.gz -o qqrobot-v1.0.6.tar.gz
-rm -rf qqrobot-v1.0.6 && mkdir -p qqrobot-v1.0.6
-tar -xzf qqrobot-v1.0.6.tar.gz --strip-components=1 -C qqrobot-v1.0.6
-cd qqrobot-v1.0.6
+curl -fL https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.7.tar.gz -o qqrobot-v1.0.7.tar.gz
+rm -rf qqrobot-v1.0.7 && mkdir -p qqrobot-v1.0.7
+tar -xzf qqrobot-v1.0.7.tar.gz --strip-components=1 -C qqrobot-v1.0.7
+cd qqrobot-v1.0.7
 sudo bash setup.sh
 sudo -u qqbot /opt/qq-math-bot/.venv/bin/python -m qqrobot.panel --apply
-grep -x 1.0.6 /opt/qq-math-bot/VERSION
+grep -x 1.0.7 /opt/qq-math-bot/VERSION
 ```
 
 `setup.sh` 会保留 `/opt/qq-math-bot/.env` 与 `data/`，更新 Python 依赖、复制 `qqrobot/` 和 `skills/`，重写 systemd 单元并重启服务。首次升级后旧的扁平 `*.py` 文件会留在安装目录，但不再被加载；确认新版本运行正常后可手动删除。不要用 `.env.example` 覆盖 `.env`，也不要执行 `git clean -fdx`。
@@ -229,20 +229,20 @@ grep -x 1.0.6 /opt/qq-math-bot/VERSION
 
 ```bash
 cd /path/to/qqrobot
-cp .env "/root/qqbot-env-before-v1.0.6-$(date +%Y%m%d-%H%M%S)"
+cp .env "/root/qqbot-env-before-v1.0.7-$(date +%Y%m%d-%H%M%S)"
 docker compose stop
 volume="$(docker volume ls -q --filter label=com.docker.compose.volume=qqbot-data | head -n 1)"
 test -n "$volume"
-backup="qqbot-data-before-v1.0.6-$(date +%Y%m%d-%H%M%S).tar.gz"
+backup="qqbot-data-before-v1.0.7-$(date +%Y%m%d-%H%M%S).tar.gz"
 docker run --rm -v "$volume:/data:ro" -v "$PWD:/backup" alpine:3.22 \
   tar -czf "/backup/$backup" -C /data .
 git fetch --tags
-git checkout v1.0.6
+git checkout v1.0.7
 docker compose up -d --build
 docker compose exec qqbot python -m qqrobot.panel --apply
 ```
 
-不要执行 `docker compose down -v`，它会删除数据卷。发布页为 `https://github.com/yuyanhao/qqrobot/releases/tag/v1.0.6`，源码归档地址为 `https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.6.tar.gz`；使用 Git 仓库目录部署时，正式发布后可执行 `git checkout v1.0.6`。
+不要执行 `docker compose down -v`，它会删除数据卷。发布页为 `https://github.com/yuyanhao/qqrobot/releases/tag/v1.0.7`，源码归档地址为 `https://github.com/yuyanhao/qqrobot/archive/refs/tags/v1.0.7.tar.gz`；使用 Git 仓库目录部署时，正式发布后可执行 `git checkout v1.0.7`。
 
 `update_delivery.sh`、`update_pdf_input.sh`、`update_search.sh` 和 `repair_pdf.sh` 在 v1.0.5 中已移除；升级请使用完整压缩包和 `setup.sh`，不要再用旧脚本覆盖安装目录。
 
