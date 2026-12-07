@@ -553,6 +553,10 @@ class TaskQueue:
                         self._finish_failure(tid, f"处理失败 [{type(exc).__name__}]，题目已保存，可重试。")
                         log.warning("task_failed task=%s type=%s", tid, type(exc).__name__)
                     finally:
+                        # The worker can be cancelled between create_task() and
+                        # wait_for(); do not leave that solver task running.
+                        if not running_task.done():
+                            running_task.cancel()
                         running_tasks.pop(tid, None)
                         if getattr(self, "running_id", None) == tid:
                             self.running_task, self.running_id = None, None

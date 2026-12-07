@@ -215,7 +215,7 @@ def test_search_followup_uses_remaining_solve_budget_without_verify_hold(monkeyp
         ai.verify = fake_verify
         task, _ = store.create("u", "m", "c2c", "u", {"text": "求常数", "attachments": []})
         asyncio.run(Solver(store, ai, config).run(task))
-        assert solve_timeouts == [600, 440]
+        assert solve_timeouts == [600, 320]
         assert store.get(task["task_id"])["state"] == "completed"
     finally:
         store.close()

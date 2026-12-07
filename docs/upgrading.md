@@ -1,5 +1,9 @@
 # 升级指南
 
+## 从 v1.0.6 升级到 v1.0.7（不需要修改 `.env`）
+
+v1.0.7 只修复任务锁、排版预算和关机清理，不新增配置项。保留现有 `.env` 与 `data/`，按 README 的「不改 `.env` 升级到 v1.0.7」步骤用 v1.0.7 压缩包运行 `setup.sh` 即可。如果之前为绕过死锁临时设置 `MAX_CONCURRENT_SOLVES=2`，升级后可以改回 `1` 或删除该行（默认值 1）。
+
 ## 从 v1.0.4 升级到 v1.0.5（不需要修改 `.env`）
 
 v1.0.5 默认供应商仍是 DeepSeek，现有 `.env` 里的 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`VISION_MODEL` 等变量会作为新配置的回退值继续生效。代码已移入 `qqrobot/` 包，启动命令由 `task_bot.py` 改为 `python -m qqrobot`，因此**必须用新版 `setup.sh` 更新 systemd 单元**，不能只把代码解压覆盖到 `/opt/qq-math-bot`。
